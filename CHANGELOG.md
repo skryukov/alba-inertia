@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning].
   If a resource summarizes the collection itself, pass it in a hash (for example,
   `SummaryResource.new({cards: cards})`) and read the collection from that field.
 
+### Fixed
+
+- `to_inertia` now builds declared props when the resource object is `nil`.
+  Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
+
 ## [0.1.4] - 2026-04-21
 
 ### Added
@@ -57,6 +62,7 @@ and this project adheres to [Semantic Versioning].
 
 [@bknoles]: https://github.com/bknoles
 [@nickpellant]: https://github.com/nickpellant
+[@schodevio]: https://github.com/schodevio
 [@skryukov]: https://github.com/skryukov
 
 [Unreleased]: https://github.com/skryukov/alba-inertia/compare/v0.1.4...HEAD

@@ -107,8 +107,6 @@ module Alba
       end
 
       def to_inertia
-        return {} if object.nil?
-
         return inertia_attributes(object) unless Alba.collection?(object)
         return object.map { |item| inertia_attributes(item) }.to_a unless @_collection_key
 
