@@ -109,16 +109,27 @@ module Alba
       def to_inertia
         return {} if object.nil?
 
+        return inertia_attributes(object) unless Alba.collection?(object)
+        return object.map { |item| inertia_attributes(item) } unless @_collection_key
+
+        object.to_h do |item|
+          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item)]
+        end
+      end
+
+      private
+
+      def inertia_attributes(item)
         metadata = self.class.inertia_metadata
         result = {}
 
         self.class._attributes.each do |attr_name, attr_body|
           attr_name_str = transform_key(attr_name)
 
-          evaluation_block = build_evaluation_block(attr_name, attr_body)
+          evaluation_block = build_evaluation_block(item, attr_name, attr_body)
 
           result[attr_name_str] = if metadata.key?(attr_name)
-            PropBuilder.build(evaluation_block, metadata[attr_name], object)
+            PropBuilder.build(evaluation_block, metadata[attr_name], item)
           else
             Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
           end
@@ -127,13 +138,10 @@ module Alba
         result
       end
 
-      private
-
-      def build_evaluation_block(attr_name, attr_body)
+      def build_evaluation_block(item, attr_name, attr_body)
         serializer = self
-        obj = object
 
-        -> { serializer.send(:fetch_attribute, obj, attr_name, attr_body) }
+        -> { serializer.send(:fetch_attribute, item, attr_name, attr_body) }
       end
     end
   end

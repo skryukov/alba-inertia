@@ -45,6 +45,41 @@ RSpec.describe Alba::Inertia::Resource do
       expect(result).to eq({})
     end
 
+    it "builds lazy, optional and deferred props for each collection item" do
+      evaluations = []
+      test_resource_class.attributes :id
+      test_resource_class.attribute(:hint, inertia: :optional) do |row|
+        evaluations << row[:id]
+        "#{params[:prefix]} #{row[:id]}"
+      end
+      test_resource_class.attribute(:answer, inertia: :defer) { |row| row[:answer] }
+      rows = [{id: 1, answer: "A"}, {id: 2, answer: "B"}]
+
+      props = test_resource_class.new(rows, params: {prefix: "Hint"}).to_inertia
+
+      expect(props.map { |item| item["id"].call }).to eq([1, 2])
+      expect(evaluations).to be_empty
+      expect(props.last["hint"]).to be_a(InertiaRails::OptionalProp)
+      expect(props.last["hint"].call(self)).to eq("Hint 2")
+      expect(evaluations).to eq([2])
+      expect(props.first["answer"]).to be_a(InertiaRails::DeferProp)
+      expect(props.first["answer"].call(self)).to eq("A")
+    end
+
+    it "returns an empty array for an empty collection" do
+      expect(test_resource_class.new([]).to_inertia).to eq([])
+    end
+
+    it "respects Alba's collection_key" do
+      test_resource_class.collection_key :slug
+      test_resource_class.attributes :name
+      row = Struct.new(:slug, :name).new("first", "First")
+
+      props = test_resource_class.new([row]).to_inertia
+
+      expect(props.fetch("first").fetch("name").call).to eq("First")
+    end
+
     it "returns lazy procs for attributes without metadata" do
       test_resource_class.attributes :name
 
