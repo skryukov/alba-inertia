@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Changed
+
+- `to_inertia` serializes each item in a collection and preserves its Inertia prop options.
+  If a resource summarizes the collection itself, pass it in a hash (for example,
+  `SummaryResource.new({cards: cards})`) and read the collection from that field.
+
 ## [0.1.4] - 2026-04-21
 
 ### Added
