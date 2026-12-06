@@ -222,6 +222,16 @@ RSpec.describe Alba::Inertia::Resource do
       expect(result["items"].cached?).to be true
     end
 
+    %i[optional defer].each do |wrapper|
+      it "reuses hash cache options for #{wrapper} props", skip: !defined?(InertiaRails::CachedProp) do
+        test_resource_class.attributes :items
+        test_resource_class.inertia_prop :items, wrapper => {cache: {key: "items_v1", expires_in: 3600}}
+        resource = test_resource_class.new({items: [1, 2, 3]})
+
+        2.times { expect(resource.to_inertia.fetch("items")).to be_cached }
+      end
+    end
+
     it "wraps attributes differently based on metadata" do
       test_resource_class.attributes :id, :name
       test_resource_class.inertia_prop :name, optional: true
