@@ -110,7 +110,7 @@ module Alba
         return {} if object.nil?
 
         return inertia_attributes(object) unless Alba.collection?(object)
-        return object.map { |item| inertia_attributes(item) } unless @_collection_key
+        return object.map { |item| inertia_attributes(item) }.to_a unless @_collection_key
 
         object.to_h do |item|
           [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item)]

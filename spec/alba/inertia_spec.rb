@@ -66,6 +66,16 @@ RSpec.describe Alba::Inertia::Resource do
       expect(props.first["answer"].call(self)).to eq("A")
     end
 
+    it "returns an array of props for a lazy enumerator" do
+      test_resource_class.attributes :id
+      rows = [{id: 1}, {id: 2}].lazy
+
+      props = test_resource_class.new(rows).to_inertia
+
+      expect(props).to be_an(Array)
+      expect(props.map { |item| item.fetch("id").call }).to eq([1, 2])
+    end
+
     it "returns an empty array for an empty collection" do
       expect(test_resource_class.new([]).to_inertia).to eq([])
     end
