@@ -119,6 +119,51 @@ RSpec.describe Alba::Inertia::Resource do
       end
     end
 
+    it "builds lazy, optional and deferred props for each collection item" do
+      evaluations = []
+      test_resource_class.attributes :id
+      test_resource_class.attribute(:hint, inertia: :optional) do |row|
+        evaluations << row[:id]
+        "#{params[:prefix]} #{row[:id]}"
+      end
+      test_resource_class.attribute(:answer, inertia: :defer) { |row| row[:answer] }
+      rows = [{id: 1, answer: "A"}, {id: 2, answer: "B"}]
+
+      props = test_resource_class.new(rows, params: {prefix: "Hint"}).to_inertia
+
+      expect(props.map { |item| item["id"].call }).to eq([1, 2])
+      expect(evaluations).to be_empty
+      expect(props.last["hint"]).to be_a(InertiaRails::OptionalProp)
+      expect(props.last["hint"].call(self)).to eq("Hint 2")
+      expect(evaluations).to eq([2])
+      expect(props.first["answer"]).to be_a(InertiaRails::DeferProp)
+      expect(props.first["answer"].call(self)).to eq("A")
+    end
+
+    it "returns an array of props for a lazy enumerator" do
+      test_resource_class.attributes :id
+      rows = [{id: 1}, {id: 2}].lazy
+
+      props = test_resource_class.new(rows).to_inertia
+
+      expect(props).to be_an(Array)
+      expect(props.map { |item| item.fetch("id").call }).to eq([1, 2])
+    end
+
+    it "returns an empty array for an empty collection" do
+      expect(test_resource_class.new([]).to_inertia).to eq([])
+    end
+
+    it "respects Alba's collection_key" do
+      test_resource_class.collection_key :slug
+      test_resource_class.attributes :name
+      row = Struct.new(:slug, :name).new("first", "First")
+
+      props = test_resource_class.new([row]).to_inertia
+
+      expect(props.fetch("first").fetch("name").call).to eq("First")
+    end
+
     it "returns lazy procs for attributes without metadata" do
       test_resource_class.attributes :name
 
@@ -249,6 +294,16 @@ RSpec.describe Alba::Inertia::Resource do
 
       expect(result["items"]).to be_a(InertiaRails::DeferProp)
       expect(result["items"].cached?).to be true
+    end
+
+    %i[optional defer].each do |wrapper|
+      it "reuses hash cache options for #{wrapper} props", skip: !defined?(InertiaRails::CachedProp) do
+        test_resource_class.attributes :items
+        test_resource_class.inertia_prop :items, wrapper => {cache: {key: "items_v1", expires_in: 3600}}
+        resource = test_resource_class.new({items: [1, 2, 3]})
+
+        2.times { expect(resource.to_inertia.fetch("items")).to be_cached }
+      end
     end
 
     it "wraps attributes differently based on metadata" do

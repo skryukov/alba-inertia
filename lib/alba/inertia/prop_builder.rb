@@ -44,6 +44,7 @@ module Alba
         def wrap_optional(value_block, opts, _object)
           if opts.is_a?(Hash)
             options = opts.slice(:cache, *ONCE_KEYS)
+            options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
             ::InertiaRails.optional(**options, &value_block)
           else
             ::InertiaRails.optional(&value_block)
@@ -62,6 +63,7 @@ module Alba
         def wrap_defer(value_block, opts, _object)
           if opts.is_a?(Hash)
             options = opts.slice(:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS)
+            options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
 
             ::InertiaRails.defer(**options, &value_block)
           else

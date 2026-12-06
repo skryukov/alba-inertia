@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Changed
+
+- `to_inertia` serializes each item in a collection and preserves its Inertia prop options.
+  If a resource summarizes the collection itself, pass it in a hash (for example,
+  `SummaryResource.new({cards: cards})`) and read the collection from that field.
+
 ### Fixed
 
-- `to_inertia` builds props for a `nil` object instead of returning `{}`, matching `serializable_hash`. Attributes that read from a `nil` object now raise when evaluated instead of silently dropping every prop. ([@schodevio])
+- `to_inertia` now builds declared props when the resource object is `nil`.
+  Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
 
 ## [0.1.4] - 2026-04-21
 
