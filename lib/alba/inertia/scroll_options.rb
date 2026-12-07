@@ -18,6 +18,10 @@ module Alba
         end
       end
 
+      def deferred?
+        !!@keywords[:defer]
+      end
+
       def for(record)
         @keywords.merge(metadata: metadata_for(record))
       end

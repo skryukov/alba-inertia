@@ -44,8 +44,7 @@ module Alba
         alias_method :has_many, :association
 
         # Mark an attribute or association to be wrapped with Inertia props.
-        # This does NOT change the attribute definition itself - it only stores metadata
-        # that will be used when .to_inertia is called.
+        # The declaration is shared by all instances of this resource.
         #
         # @example Mark existing association as optional
         #   has_many :courses, serializer: CourseResource
@@ -57,18 +56,22 @@ module Alba
         # @example Merge with custom options
         #   inertia_prop :metadata, merge: { match_on: :id, prepend: 'meta_' }
         def inertia_prop(name, **options)
-          inertia_metadata[name] = options.freeze
-          auto_typelize_from_inertia(name, options)
+          declaration = PropDeclaration.compile(options)
+          @inertia_declarations = inertia_declarations.merge(name.to_sym => declaration).freeze
+          if respond_to?(:typelize) && declaration.optional_on_first_load?
+            typelize(name.to_sym => [optional: true])
+          end
         end
 
         def inertia_metadata
-          @inertia_metadata ||= begin
-            metadata = {}
-            if superclass.respond_to?(:inertia_metadata) && superclass != Alba::Resource
-              parent_metadata = superclass.inertia_metadata
-              metadata.merge!(parent_metadata) unless parent_metadata.empty?
-            end
-            metadata
+          inertia_declarations.transform_values(&:options).freeze
+        end
+
+        def inertia_declarations
+          @inertia_declarations ||= if superclass.respond_to?(:inertia_declarations)
+            superclass.inertia_declarations
+          else
+            {}.freeze
           end
         end
 
@@ -88,21 +91,13 @@ module Alba
             {value => true}
           when Array
             # inertia: [:optional, :defer] => { optional: true, defer: true }
-            value.each_with_object({}) { |key, hash| hash[key] = true }
+            value.index_with(true)
           when Hash
             # inertia: { defer: true } or { defer: { merge: true } } => unchanged
             value
           else
             {}
           end
-        end
-
-        def auto_typelize_from_inertia(name, inertia_opts)
-          return unless respond_to?(:typelize)
-
-          should_be_optional = inertia_opts[:optional].present? || inertia_opts[:defer].present?
-
-          typelize(name.to_sym => [optional: true]) if should_be_optional
         end
       end
 
@@ -118,28 +113,14 @@ module Alba
       private
 
       def inertia_attributes(item)
-        metadata = self.class.inertia_metadata
-        result = {}
+        declarations = self.class.inertia_declarations
+        read_attribute = method(:fetch_attribute)
 
-        self.class._attributes.each do |attr_name, attr_body|
-          attr_name_str = transform_key(attr_name)
-
-          evaluation_block = build_evaluation_block(item, attr_name, attr_body)
-
-          result[attr_name_str] = if metadata.key?(attr_name)
-            PropBuilder.build(evaluation_block, metadata[attr_name], item)
-          else
-            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
-          end
+        self.class._attributes.to_h do |name, attribute|
+          declaration = declarations.fetch(name, PropDeclaration::PLAIN)
+          read = -> { read_attribute.call(item, name, attribute) }
+          [transform_key(name), declaration.build(item, &read)]
         end
-
-        result
-      end
-
-      def build_evaluation_block(item, attr_name, attr_body)
-        serializer = self
-
-        -> { serializer.send(:fetch_attribute, item, attr_name, attr_body) }
       end
     end
   end

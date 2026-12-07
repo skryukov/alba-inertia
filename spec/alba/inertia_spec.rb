@@ -43,15 +43,9 @@ RSpec.describe Alba::Inertia::Resource do
         allow(InertiaRails.configuration).to receive(:live_streams_secret).and_return("test-stream-secret")
       end
 
-      def resolve(resource)
-        InertiaRails::PropsResolver.new(resource.to_inertia, evaluator: ->(prop) {
-          prop.is_a?(Proc) ? prop.call : prop.call(self)
-        }).resolve
-      end
-
       it "subscribes to the stream identified by a page assign" do
         test_resource_class.attribute(:title, inertia: {live: :chat_lesson}) { "Lesson chat" }
-        props, metadata = resolve(test_resource_class.new({chat_lesson: "lesson-42"}))
+        props, metadata = resolve_props(test_resource_class.new({chat_lesson: "lesson-42"}).to_inertia)
 
         expect(props).to eq(title: "Lesson chat")
         expect(metadata.fetch(:liveProps).fetch("title")).to eq(InertiaRails.live("lesson-42").live_metadata)
@@ -59,10 +53,14 @@ RSpec.describe Alba::Inertia::Resource do
 
       it "reads a symbol from a record and keeps the prop value lazy" do
         row = Struct.new(:lesson).new("lesson-42")
-        test_resource_class.attribute(:title, inertia: {live: :lesson, throttle: 250}) { raise "evaluated too early" }
+        calls = []
+        test_resource_class.attribute(:title, inertia: {live: :lesson, throttle: 250}) { calls << :title }
 
-        prop = test_resource_class.new(row).to_inertia.fetch("title")
-        expect(prop.live_metadata).to eq(InertiaRails.live("lesson-42", throttle: 250).live_metadata)
+        props = test_resource_class.new(row).to_inertia
+        expect(calls).to be_empty
+        _, metadata = resolve_props(props)
+        expect(calls).to eq([:title])
+        expect(metadata.fetch(:liveProps).fetch("title")).to eq(InertiaRails.live("lesson-42", throttle: 250).live_metadata)
       end
 
       it "resolves a callable per record and treats its array as one composite stream" do
@@ -70,22 +68,23 @@ RSpec.describe Alba::Inertia::Resource do
         test_resource_class.attribute(:incoming, inertia: {live: stream}) { nil }
         rows = [{lesson: "lesson-1"}, {lesson: "lesson-2"}]
 
-        listeners = test_resource_class.new(rows).to_inertia.map { |row| row.fetch("incoming").live_metadata }
-        expect(listeners).to eq(rows.map { |row| InertiaRails.live(row[:lesson], :messages).live_metadata })
+        _, metadata = resolve_props({rows: test_resource_class.new(rows).to_inertia})
+        expect(metadata.fetch(:liveProps)).to eq(
+          "rows.0.incoming" => InertiaRails.live("lesson-1", :messages).live_metadata,
+          "rows.1.incoming" => InertiaRails.live("lesson-2", :messages).live_metadata
+        )
       end
 
       it "rejects a live scroll prop instead of silently ignoring either option" do
-        test_resource_class.inertia_prop :messages, scroll: :pagy, live: :lesson
-        test_resource_class.attributes :messages
-
-        expect { test_resource_class.new({messages: []}).to_inertia }.to raise_error(ArgumentError, /live: cannot be combined/)
+        expect { test_resource_class.inertia_prop :messages, scroll: :pagy, live: :lesson }
+          .to raise_error(ArgumentError, /live: cannot be combined/)
       end
 
       it "keeps the ordinary prop and emits no listener when the stream resolves to nil" do
         test_resource_class.attribute(:messages, inertia: {live: :chat_lesson}) { [] }
         test_resource_class.attribute(:incoming, inertia: {live: ->(row) { row[:chat_lesson] }}) { nil }
 
-        props, metadata = resolve(test_resource_class.new({chat_lesson: nil}))
+        props, metadata = resolve_props(test_resource_class.new({chat_lesson: nil}).to_inertia)
         expect(props).to eq(messages: [], incoming: nil)
         expect(metadata).not_to have_key(:liveProps)
       end
@@ -320,11 +319,8 @@ RSpec.describe Alba::Inertia::Resource do
 
     it "raises when cache hash lacks a :key", skip: !defined?(InertiaRails::CachedProp) && "CachedProp not available in this version of inertia_rails" do
       test_resource_class.attributes :items
-      test_resource_class.inertia_prop :items, cache: {expires_in: 3600}
-
-      resource = test_resource_class.new({items: [1, 2, 3]})
-
-      expect { resource.to_inertia }.to raise_error(ArgumentError, /cache: hash requires a :key/)
+      expect { test_resource_class.inertia_prop :items, cache: {expires_in: 3600} }
+        .to raise_error(ArgumentError, /cache: hash requires a :key/)
     end
 
     it "composes cache with optional", skip: !defined?(InertiaRails::CachedProp) && "CachedProp not available in this version of inertia_rails" do
@@ -724,9 +720,12 @@ RSpec.describe Alba::Inertia::Resource do
     it "supports live streams on has_many associations", skip: !InertiaRails.respond_to?(:live) && "Live props require inertia_rails 3.24+" do
       test_resource_class.has_many :posts, serializer: nested_resource_class, inertia: {live: :chat_lesson}
 
-      props = test_resource_class.new({posts: [{id: 1, name: "Hello"}], chat_lesson: "lesson-42"}).to_inertia
-      expect(props["posts"]).to be_a(InertiaRails::LiveProp)
-      expect(props["posts"].call(self)).to eq([{"id" => 1, "name" => "Hello"}])
+      allow(InertiaRails.configuration).to receive(:live_streams_secret).and_return("test-stream-secret")
+      resource = test_resource_class.new({posts: [{id: 1, name: "Hello"}], chat_lesson: "lesson-42"})
+      props, metadata = resolve_props(resource.to_inertia)
+
+      expect(props.fetch(:posts)).to eq([{"id" => 1, "name" => "Hello"}])
+      expect(metadata.fetch(:liveProps).fetch("posts")).to eq(InertiaRails.live("lesson-42").live_metadata)
     end
 
     it "supports scroll on has_many association" do
