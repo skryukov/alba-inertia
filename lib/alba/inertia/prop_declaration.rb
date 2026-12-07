@@ -7,32 +7,31 @@ module Alba
     # Compile a class-level declaration once. Only the record and the field reader
     # belong to a visit.
     class PropDeclaration
-      TYPES = %i[optional once scroll defer merge always cache live].freeze
-      SCROLL_KEYS = (TYPES | ScrollOptions::KEYS).freeze
       ONCE_KEYS = %i[once key expires_in fresh].freeze
-      KEYWORDS = {
-        optional: [:cache, *ONCE_KEYS],
-        once: ONCE_KEYS,
-        defer: [:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS],
-        merge: [:match_on, :append, :prepend, *ONCE_KEYS]
+      DEFINITIONS = {
+        optional: {accepts: [:cache, *ONCE_KEYS], optional_on_first_load: true},
+        once: {accepts: ONCE_KEYS},
+        scroll: {builder: :scroll},
+        defer: {accepts: [:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS], optional_on_first_load: true},
+        merge: {accepts: [:match_on, :append, :prepend, *ONCE_KEYS]},
+        always: {},
+        cache: {builder: :cache},
+        live: {builder: :live}
       }.freeze
+      TYPES = DEFINITIONS.keys.freeze
+      SCROLL_KEYS = (TYPES | ScrollOptions::KEYS).freeze
+      private_constant :DEFINITIONS
 
       class << self
         def compile(options)
           options = snapshot(options)
           kind = prop_type(options)
-          case kind
-          when :live then live(options)
-          when :scroll
-            scroll = ScrollOptions.new(options)
-            new(options, optional: scroll.deferred?) { |record, read| ::InertiaRails.scroll(**scroll.for(record), &read) }
-          when :cache
-            cache(options)
-          when nil
-            new(options) { |_record, read| ordinary_value(read) }
-          else
-            native(kind, options)
-          end
+          return new(options) { |_record, read| ordinary_value(read) } unless kind
+
+          definition = DEFINITIONS.fetch(kind)
+          return send(definition[:builder], options) if definition.key?(:builder)
+
+          native(kind, options, **definition)
         end
 
         def ordinary_value(read)
@@ -55,6 +54,11 @@ module Alba
           return enabled.first if enabled.size <= 1
 
           raise ArgumentError, "Incompatible Inertia prop types: #{enabled.map(&:inspect).join(", ")}"
+        end
+
+        def scroll(options)
+          scroll = ScrollOptions.new(options)
+          new(options, optional: scroll.deferred?) { |record, read| ::InertiaRails.scroll(**scroll.for(record), &read) }
         end
 
         def live(options)
@@ -86,11 +90,11 @@ module Alba
           raise ArgumentError, "cache: hash requires a :key" unless settings.key?(:key)
         end
 
-        def native_keywords(kind, settings)
+        def native_keywords(kind, settings, accepts)
           return {} if settings == true
           raise ArgumentError, "#{kind}: expected true or an options hash" unless settings.is_a?(Hash)
 
-          settings.assert_valid_keys(*KEYWORDS.fetch(kind, []))
+          settings.assert_valid_keys(*accepts)
           validate_cache!(settings[:cache]) if settings[:cache].is_a?(Hash)
           %i[once merge deep_merge].each do |flag|
             if settings[flag] && settings[flag] != true
@@ -100,16 +104,15 @@ module Alba
           settings
         end
 
-        def native(kind, options)
-          keywords = native_keywords(kind, options[kind])
+        def native(kind, options, accepts: [], optional_on_first_load: false)
+          keywords = native_keywords(kind, options.fetch(kind), accepts)
           fresh = keywords[:fresh]
-          optional = kind == :optional || kind == :defer
           mutable_match = keywords[:match_on].is_a?(Array)
           unless fresh.respond_to?(:call) || keywords[:cache].is_a?(Hash) || mutable_match
-            return new(options, optional: optional) { |_record, read| ::InertiaRails.public_send(kind, **keywords, &read) }
+            return new(options, optional: optional_on_first_load) { |_record, read| ::InertiaRails.public_send(kind, **keywords, &read) }
           end
 
-          new(options, optional: optional, lazy: fresh.respond_to?(:call)) do |record, read|
+          new(options, optional: optional_on_first_load, lazy: fresh.respond_to?(:call)) do |record, read|
             args = keywords.dup
             # The adapter consumes :key from the cache hash.
             args[:cache] = args[:cache].dup if args[:cache].is_a?(Hash)
