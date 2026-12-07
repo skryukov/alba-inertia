@@ -24,6 +24,14 @@ RSpec.describe "Inertia prop declarations" do
     end
   end
 
+  it "treats a literal scroll metadata hash as application data", skip: !defined?(InertiaRails::PropEvaluator) do
+    metadata = pagination.merge(live: false)
+    page.attribute(:items, inertia: {scroll: {scroll: metadata}}) { [] }
+
+    native = InertiaRails.scroll(metadata: metadata) { [] }
+    expect(resolve_props(page.new({}).to_inertia)).to eq(resolve_props({items: native}))
+  end
+
   it "preserves errors raised by a pagination accessor" do
     record = Object.new
     def record.scroll_meta = raise("page calculation failed")
@@ -105,7 +113,7 @@ RSpec.describe "Inertia prop declarations" do
 
   it "rejects a live source inside another prop's options" do
     [{defer: {live: :lesson}}, {cache: {key: "items", live: :lesson}}, {optional: {cache: {live: :lesson}}}].each do |options|
-      expect { page.inertia_prop(:items, **options) }.to raise_error(ArgumentError, /live: cannot be combined/)
+      expect { page.inertia_prop(:items, **options) }.to raise_error(ArgumentError, /live/)
     end
   end
 

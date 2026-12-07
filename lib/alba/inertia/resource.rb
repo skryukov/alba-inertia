@@ -78,28 +78,16 @@ module Alba
         private
 
         def extract_inertia_metadata(name, options)
-          return unless options.key?(:inertia)
+          value = options.delete(:inertia)
+          return unless value
 
-          inertia_opts = parse_inertia_option(options.delete(:inertia))
-          inertia_prop(name, **inertia_opts) if inertia_opts.present?
-        end
-
-        def parse_inertia_option(value)
-          case value
-          when Symbol
-            # inertia: :optional => { optional: true }
-            {value => true}
-          when Array
-            # inertia: [:scroll, :defer] => { scroll: true, defer: true }
-            value.index_with(true)
-          when Hash
-            # inertia: { defer: true } or { defer: { merge: true } } => unchanged
-            value
-          when nil, false
-            {}
-          else
-            raise ArgumentError, "inertia: expected a Symbol, Array, or Hash, got #{value.inspect}"
+          keywords = case value
+          when Symbol then {value => true}
+          when Array then value.index_with(true)
+          when Hash then value
+          else raise ArgumentError, "inertia: expected a Symbol, Array, or Hash, got #{value.inspect}"
           end
+          inertia_prop(name, **keywords) unless keywords.empty?
         end
       end
 

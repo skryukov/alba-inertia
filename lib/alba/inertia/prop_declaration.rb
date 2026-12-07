@@ -8,6 +8,7 @@ module Alba
     # belong to a visit.
     class PropDeclaration
       TYPES = %i[optional once scroll defer merge always cache live].freeze
+      SCROLL_KEYS = (TYPES | ScrollOptions::KEYS).freeze
       ONCE_KEYS = %i[once key expires_in fresh].freeze
       KEYWORDS = {
         optional: [:cache, *ONCE_KEYS],
@@ -19,9 +20,6 @@ module Alba
       class << self
         def compile(options)
           options = snapshot(options)
-          if nested_live?(options) || (options.key?(:live) && options.except(:live, :throttle).any?)
-            raise ArgumentError, "live: cannot be combined with other prop types"
-          end
           kind = prop_type(options)
           case kind
           when :live then live(options)
@@ -44,20 +42,19 @@ module Alba
         private
 
         def prop_type(options)
-          enabled = options.keys.select { |key| TYPES.include?(key) && (options[key] || key == :live) }
-          enabled.delete(:defer) if enabled.include?(:scroll) && options[:defer] == true
-          if enabled.size > 1
-            raise ArgumentError, "Incompatible Inertia prop types: #{enabled.map(&:inspect).join(", ")}"
+          if options.key?(:live)
+            return :live if options.except(:live, :throttle).empty?
+            raise ArgumentError, "live: cannot be combined with other prop types"
           end
 
-          kind = enabled.first
-          modifiers = case kind
-          when :scroll then ScrollOptions::KEYS
-          when :live then [:throttle]
-          else []
-          end
-          options.assert_valid_keys(*TYPES, *modifiers)
-          kind
+          allowed = options[:scroll] ? SCROLL_KEYS : TYPES
+          options.assert_valid_keys(*allowed)
+          enabled = TYPES.select { |type| options[type] }
+          # Scroll owns its defer modifier, including its validation.
+          enabled.delete(:defer) if options[:scroll]
+          return enabled.first if enabled.size <= 1
+
+          raise ArgumentError, "Incompatible Inertia prop types: #{enabled.map(&:inspect).join(", ")}"
         end
 
         def live(options)
@@ -84,24 +81,23 @@ module Alba
         end
 
         def validate_cache!(settings)
-          raise ArgumentError, "cache: hash requires a :key" unless settings.key?(:key)
           prop_types = settings.keys & TYPES
           raise ArgumentError, "Unsupported prop types inside cache: #{prop_types.inspect}" if prop_types.any?
+          raise ArgumentError, "cache: hash requires a :key" unless settings.key?(:key)
         end
 
         def native_keywords(kind, settings)
-          unless settings == true || settings.is_a?(Hash)
-            raise ArgumentError, "#{kind}: expected true or an options hash"
-          end
-          keywords = settings.is_a?(Hash) ? settings : {}
-          keywords.assert_valid_keys(*KEYWORDS.fetch(kind, []))
-          validate_cache!(keywords[:cache]) if keywords[:cache].is_a?(Hash)
+          return {} if settings == true
+          raise ArgumentError, "#{kind}: expected true or an options hash" unless settings.is_a?(Hash)
+
+          settings.assert_valid_keys(*KEYWORDS.fetch(kind, []))
+          validate_cache!(settings[:cache]) if settings[:cache].is_a?(Hash)
           %i[once merge deep_merge].each do |flag|
-            if keywords[flag] && keywords[flag] != true
+            if settings[flag] && settings[flag] != true
               raise ArgumentError, "#{kind}: #{flag} must be a boolean"
             end
           end
-          keywords
+          settings
         end
 
         def native(kind, options)
@@ -123,19 +119,12 @@ module Alba
           end
         end
 
-        def nested_live?(options)
-          TYPES.any? do |type|
-            nested = options[type]
-            nested.is_a?(Hash) && (nested.key?(:live) || nested_live?(nested))
-          end
-        end
-
         # Own the option containers. Callables and record objects keep their identity.
         def snapshot(value)
           case value
           when Hash then value.transform_values { |v| snapshot(v) }.freeze
           when Array then value.map { |v| snapshot(v) }.freeze
-          when String then value.dup.freeze
+          when String then value.frozen? ? value : value.dup.freeze
           else value
           end
         end
