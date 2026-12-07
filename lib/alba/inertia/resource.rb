@@ -98,12 +98,12 @@ module Alba
       def to_inertia
         lazy = Alba::Inertia.config.lazy_by_default
         collection = Alba.respond_to?(:collection?) ? Alba.collection?(object) : collection?
-        return inertia_attributes(object, lazy) unless collection
+        return project_inertia_fields(Row.new(object), lazy).props unless collection
 
         fields = nil
         map_inertia_collection do |item|
-          fields ||= enum_for(:each_inertia_field, lazy).to_a
-          inertia_attributes(item, lazy, fields)
+          fields ||= project_inertia_fields(CollectionFields.new, lazy)
+          fields.row(item)
         end
       end
 

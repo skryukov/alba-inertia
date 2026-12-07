@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require_relative "scroll_options"
+require_relative "cache_options"
+require_relative "native_prop_type"
 
 module Alba
   module Inertia
@@ -8,30 +10,13 @@ module Alba
     # belong to a visit.
     class PropDeclaration
       ONCE_KEYS = %i[once key expires_in fresh].freeze
-      DEFINITIONS = {
-        optional: {accepts: [:cache, *ONCE_KEYS], optional_on_first_load: true},
-        once: {accepts: ONCE_KEYS},
-        scroll: {builder: :scroll},
-        defer: {accepts: [:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS], optional_on_first_load: true},
-        merge: {accepts: [:match_on, :append, :prepend, *ONCE_KEYS]},
-        always: {},
-        cache: {builder: :cache},
-        live: {builder: :live}
-      }.freeze
-      TYPES = DEFINITIONS.keys.freeze
-      SCROLL_KEYS = (TYPES | ScrollOptions::KEYS).freeze
-      private_constant :DEFINITIONS
-
       class << self
         def compile(options)
           options = snapshot(options)
           kind = prop_type(options)
           return new(options) { |_record, read| ordinary_value(read) } unless kind
 
-          definition = DEFINITIONS.fetch(kind)
-          return send(definition[:builder], options) if definition.key?(:builder)
-
-          native(kind, options, **definition)
+          DEFINITIONS.fetch(kind).call(kind, options)
         end
 
         def ordinary_value(read)
@@ -56,70 +41,24 @@ module Alba
           raise ArgumentError, "Incompatible Inertia prop types: #{enabled.map(&:inspect).join(", ")}"
         end
 
-        def scroll(options)
+        def scroll(_kind, options)
           scroll = ScrollOptions.new(options)
           new(options, optional: scroll.deferred?) { |record, read| ::InertiaRails.scroll(**scroll.for(record), &read) }
         end
 
-        def live(options)
-          source = options[:live]
-          raise ArgumentError, "live: requires a symbol or callable" unless source.is_a?(Symbol) || source.respond_to?(:call)
-
+        def live(kind, options)
+          source = stream_source(options.fetch(kind))
           new(options, lazy: true) do |record, read|
-            stream = if source.is_a?(Symbol)
-              record.is_a?(Hash) ? record[source] : record&.public_send(source)
-            else
-              source.call(record)
-            end
+            stream = source.call(record)
             stream.nil? ? read.call : ::InertiaRails.live(stream, throttle: options[:throttle], &read)
           end
         end
 
-        def cache(options)
-          settings = options[:cache]
-          settings = {key: settings} unless settings.is_a?(Hash)
-          validate_cache!(settings)
-          key = settings[:key]
-          keywords = settings.except(:key)
-          new(options) { |_record, read| ::InertiaRails.cache(key, **keywords, &read) }
-        end
+        def stream_source(source)
+          return ->(record) { record.is_a?(Hash) ? record[source] : record&.public_send(source) } if source.is_a?(Symbol)
+          return source if source.respond_to?(:call)
 
-        def validate_cache!(settings)
-          prop_types = settings.keys & TYPES
-          raise ArgumentError, "Unsupported prop types inside cache: #{prop_types.inspect}" if prop_types.any?
-          raise ArgumentError, "cache: hash requires a :key" unless settings.key?(:key)
-        end
-
-        def native_keywords(kind, settings, accepts)
-          return {} if settings == true
-          raise ArgumentError, "#{kind}: expected true or an options hash" unless settings.is_a?(Hash)
-
-          settings.assert_valid_keys(*accepts)
-          validate_cache!(settings[:cache]) if settings[:cache].is_a?(Hash)
-          %i[once merge deep_merge].each do |flag|
-            if settings[flag] && settings[flag] != true
-              raise ArgumentError, "#{kind}: #{flag} must be a boolean"
-            end
-          end
-          settings
-        end
-
-        def native(kind, options, accepts: [], optional_on_first_load: false)
-          keywords = native_keywords(kind, options.fetch(kind), accepts)
-          fresh = keywords[:fresh]
-          mutable_match = keywords[:match_on].is_a?(Array)
-          unless fresh.respond_to?(:call) || keywords[:cache].is_a?(Hash) || mutable_match
-            return new(options, optional: optional_on_first_load) { |_record, read| ::InertiaRails.public_send(kind, **keywords, &read) }
-          end
-
-          new(options, optional: optional_on_first_load, lazy: fresh.respond_to?(:call)) do |record, read|
-            args = keywords.dup
-            # The adapter consumes :key from the cache hash.
-            args[:cache] = args[:cache].dup if args[:cache].is_a?(Hash)
-            args[:match_on] = args[:match_on].dup if mutable_match
-            args[:fresh] = fresh.call(record) if fresh.respond_to?(:call)
-            ::InertiaRails.public_send(kind, **args, &read)
-          end
+          raise ArgumentError, "live: requires a symbol or callable"
         end
 
         # Own the option containers. Callables and record objects keep their identity.
@@ -132,6 +71,20 @@ module Alba
           end
         end
       end
+
+      DEFINITIONS = {
+        optional: NativePropType.new(:cache, *ONCE_KEYS, optional_on_first_load: true),
+        once: NativePropType.new(*ONCE_KEYS),
+        scroll: method(:scroll),
+        defer: NativePropType.new(:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS, optional_on_first_load: true),
+        merge: NativePropType.new(:match_on, :append, :prepend, *ONCE_KEYS),
+        always: NativePropType.new,
+        cache: CacheOptions,
+        live: method(:live)
+      }.freeze
+      TYPES = DEFINITIONS.keys.freeze
+      SCROLL_KEYS = (TYPES | ScrollOptions::KEYS).freeze
+      private_constant :DEFINITIONS
 
       attr_reader :options
 

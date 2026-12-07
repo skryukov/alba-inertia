@@ -1,127 +1,108 @@
 # frozen_string_literal: true
 
+require_relative "attribute_reading"
+
 module Alba
   module Inertia
-    # An Inertia prop can supply its value later, but its key must already exist.
     module AttributeProjection
+      include AttributeReading
+
+      module LazyValue
+        def self.build(_record, &read) = read
+      end
+
+      # Both targets accept the same field block. A row runs it immediately.
+      # A collection keeps it to reuse for its remaining records.
+      class Row
+        attr_reader :props
+
+        def initialize(record)
+          @record = record
+          @props = {}
+        end
+
+        def field
+          yield @record, @props
+        end
+      end
+
+      class CollectionFields
+        def initialize
+          @writers = []
+        end
+
+        def field(&writer)
+          @writers << writer
+        end
+
+        def row(record)
+          props = {}
+          @writers.each { |write| write.call(record, props) }
+          props
+        end
+      end
+
       private
 
-      def each_inertia_field(lazy, fields = nil, &)
-        return fields.each(&) if fields
-
-        custom_select = defined?(@_select_arity) ? @_select_arity : method(:select).owner != Alba::Resource::InstanceMethods
-        selection = custom_select || @_on_error == :ignore || @_on_error.is_a?(Proc)
-        if lazy && selection
-          policy = custom_select ? "select" : "on_error"
+      def project_inertia_fields(target, lazy)
+        policy = inertia_key_policy
+        if lazy && policy
           raise ArgumentError, "Alba #{policy} can change prop keys after reading values. Use lazy_by_default = false for value-dependent keys."
         end
 
+        default = LazyValue if lazy
         declarations = self.class.inertia_declarations
         self.class._attributes.each do |name, attribute|
-          declaration = declarations[name]
-          if selection || (!lazy && !declaration && @_on_error == :nullify)
-            yield name, attribute, declaration, :evaluate
+          prop = declarations[name]
+          if policy || (!lazy && !prop && @_on_error == :nullify)
+            evaluated_inertia_field(target, name, attribute, prop || default)
           elsif attribute.is_a?(Alba::ConditionalAttribute)
-            # Alba reads the field to supply the second predicate argument.
-            predicate = attribute.instance_variable_get(:@condition)
-            needs_value = (!lazy && !declaration) || (predicate.is_a?(Proc) && predicate.arity >= 2)
-            rule = needs_value ? :evaluate : :condition
-            yield name, attribute, declaration, rule
-          elsif !excluded_association?(attribute)
-            yield transform_key(name), attribute, declaration, nil
+            conditional_inertia_field(target, name, attribute, prop || default)
+          elsif !excluded_inertia_association?(attribute)
+            ordinary_inertia_field(target, transform_key(name), attribute, prop, lazy)
           end
         end
+        target
       end
 
-      def inertia_attributes(item, lazy, fields = nil)
-        props = {}
-        each_inertia_field(lazy, fields) do |key, attribute, declaration, rule|
-          case rule
-          when :evaluate
-            evaluated_field(item, key, attribute).each do |name, value|
-              store_inertia_value(props, name, item, declaration, lazy) { value }
-            end
-          when :condition
-            store_conditional_field(props, key, item, attribute, declaration, lazy)
-          else
-            if declaration
-              props[key] = declaration.build(item, &inertia_reader(item, key, attribute))
-            elsif lazy
-              props[key] = inertia_reader(item, key, attribute)
-            else
-              value = fetch_attribute(item, key, attribute)
-              props[key] = value unless value.equal?(Alba::REMOVE_KEY)
-            end
-          end
-        end
-        props
-      end
-
-      def excluded_association?(attribute)
-        attribute.is_a?(Alba::Association) && !check_within(attribute.name.to_sym)
-      end
-
-      def store_conditional_field(props, name, item, condition, declaration, lazy)
-        body = condition.with_passing_condition(resource: self, object: item) { |attribute| attribute }
-      rescue => error
-        recovered_field(error, item, name, condition).each do |key, value|
-          store_inertia_value(props, key, item, declaration, lazy) { value }
-        end
-      else
-        return if body.equal?(Alba::REMOVE_KEY) || excluded_association?(body)
-
-        key = transform_key(name)
-        store_inertia_value(props, key, item, declaration, lazy, &inertia_reader(item, key, body, condition))
-      end
-
-      def evaluated_field(item, name, attribute)
-        entry = {}
-        set_key_and_attribute_body_from(item, name, attribute, entry)
-        entry
-      rescue => error
-        recovered_field(error, item, name, attribute)
-      end
-
-      def recovered_field(error, item, name, attribute)
-        case error
-        when Alba::Error, FrozenError, TypeError then raise error
-        end
-
-        entry = {}
-        handle_error(error, item, name, attribute, entry)
-        entry.delete(Alba::REMOVE_KEY)
-        entry
-      end
-
-      def store_inertia_value(props, key, item, declaration, lazy, &read)
-        props[key] = if declaration
-          declaration.build(item, &read)
+      def ordinary_inertia_field(target, key, attribute, prop, lazy)
+        if prop
+          target.field { |record, props| props[key] = prop.build(record, &inertia_reader(record, key, attribute)) }
         elsif lazy
-          read
+          target.field { |record, props| props[key] = inertia_reader(record, key, attribute) }
         else
-          read.call
+          target.field do |record, props|
+            value = fetch_attribute(record, key, attribute)
+            props[key] = value unless value.equal?(Alba::REMOVE_KEY)
+          end
         end
       end
 
-      def inertia_reader(item, key, attribute, condition = nil)
-        resource = self # Inertia calls the reader with the controller as self.
-        on_error = @_on_error
-        on_nil = condition && nil_handler
-        lambda do
-          value = resource.__send__(:fetch_attribute, item, key, attribute)
-          # Alba also applies on_nil to the outer conditional if its body still yields nil.
-          value = resource.instance_exec(item, key, condition, &on_nil) if on_nil && value.nil?
-        rescue Alba::Error, FrozenError, TypeError
-          raise
-        rescue
-          raise unless on_error == :nullify
-          nil
-        else
-          if value.equal?(Alba::REMOVE_KEY)
-            raise ArgumentError, "A lazy Alba prop returned REMOVE_KEY. Use if: to omit the key before resolving it."
-          end
-          value
+      def evaluated_inertia_field(target, name, attribute, prop)
+        target.field do |record, props|
+          values = evaluated_inertia_values(record, name, attribute)
+          write_inertia_values(props, record, values, prop)
         end
+      end
+
+      def conditional_inertia_field(target, name, condition, prop)
+        return evaluated_inertia_field(target, name, condition, prop) if !prop || inertia_condition_needs_value?(condition)
+
+        target.field do |record, props|
+          body = condition.with_passing_condition(resource: self, object: record) { |attribute| attribute }
+        rescue => error
+          write_inertia_values(props, record, recovered_inertia_values(error, record, name, condition), prop)
+        else
+          next if body.equal?(Alba::REMOVE_KEY) || excluded_inertia_association?(body)
+
+          key = transform_key(name)
+          props[key] = prop.build(record, &inertia_reader(record, key, body, condition))
+        end
+      end
+
+      def write_inertia_values(props, record, values, prop)
+        return props.merge!(values) unless prop
+        values.each { |key, value| props[key] = prop.build(record) { value } }
       end
     end
   end
