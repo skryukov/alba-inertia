@@ -93,23 +93,32 @@ module Alba
 
       def to_inertia
         return inertia_attributes(object) unless Alba.collection?(object)
-        return object.map { |item| inertia_attributes(item) }.to_a unless @_collection_key
+
+        field_keys = Hash.new { |hash, name| hash[name] = transform_key(name) }
+        return object.map { |item| inertia_attributes(item, field_keys) }.to_a unless @_collection_key
 
         object.to_h do |item|
-          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item)]
+          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item, field_keys)]
         end
       end
 
       private
 
-      def inertia_attributes(item)
+      def inertia_attributes(item, field_keys = nil)
         declarations = self.class.inertia_declarations
+        lazy = Alba::Inertia.config.lazy_by_default
         props = {}
 
         self.class._attributes.each do |name, attribute|
-          read = inertia_reader(item, name, attribute)
+          key = field_keys ? field_keys[name] : transform_key(name)
           declaration = declarations[name]
-          props[transform_key(name)] = declaration ? declaration.build(item, &read) : PropDeclaration.ordinary_value(read)
+          props[key] = if declaration
+            declaration.build(item, &inertia_reader(item, name, attribute))
+          elsif lazy
+            inertia_reader(item, name, attribute)
+          else
+            fetch_attribute(item, name, attribute)
+          end
         end
         props
       end

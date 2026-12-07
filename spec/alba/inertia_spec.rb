@@ -192,6 +192,22 @@ RSpec.describe Alba::Inertia::Resource do
       expect(props.first["answer"].call(self)).to eq("A")
     end
 
+    it "reads ordinary collection fields eagerly and keeps optional fields lazy" do
+      allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
+      test_resource_class.attributes :id
+      labels = []
+      test_resource_class.attribute(:label, inertia: :optional) do |row|
+        labels << row.fetch(:id)
+        "row #{row.fetch(:id)}"
+      end
+
+      props = test_resource_class.new([{id: 1}, {id: 2}]).to_inertia
+
+      expect(props.map { |row| row.fetch("id") }).to eq([1, 2])
+      expect(labels).to be_empty
+      expect(props.map { |row| row.fetch("label").call(self) }).to eq(["row 1", "row 2"])
+    end
+
     it "returns an array of props for a lazy enumerator" do
       test_resource_class.attributes :id
       rows = [{id: 1}, {id: 2}].lazy
@@ -865,6 +881,18 @@ RSpec.describe Alba::Inertia::Resource do
       result = resource.to_inertia
 
       expect(result.keys).to contain_exactly("firstName", "lastName")
+    end
+
+    it "uses the current key format each time a collection is rendered" do
+      test_resource_class.transform_keys :lower_camel
+      test_resource_class.attributes :first_name
+      resource = test_resource_class.new([{first_name: "Ada"}, {first_name: "May"}])
+
+      expect(resource.to_inertia.map(&:keys)).to eq([["firstName"], ["firstName"]])
+      Alba.symbolize_keys!
+      expect(resource.to_inertia.map(&:keys)).to eq([[:firstName], [:firstName]])
+    ensure
+      Alba.stringify_keys!
     end
 
     it "transforms keys for inertia_prop attributes" do

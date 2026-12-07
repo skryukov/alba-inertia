@@ -50,12 +50,15 @@ def run_workloads(root)
   evaluator = InertiaRails::PropEvaluator.new(Object.new)
   resolve = ->(props, visit = {}) { InertiaRails::PropsResolver.new(props, evaluator: evaluator, visit: visit).resolve }
   partial = {component: true, only: ["title"]}
+  one_title = {component: true, only: ["rows.0.title"]}
   definitions = Array.new(16) { |i| :"field_#{i}" }
 
   # Compare observable results across revisions before comparing their cost.
   results = [
     resolve.call({rows: plain.new(rows.first(2)).to_inertia}),
     resolve.call({rows: mixed.new(rows.first(2)).to_inertia}),
+    resolve.call({rows: mixed.new(rows.first(2)).to_inertia}, one_title),
+    resolve.call(plain.new(rows.first).to_inertia),
     resolve.call(scroll.new(feed).to_inertia),
     resolve.call(page.new(lesson).to_inertia),
     resolve.call(page.new(lesson).to_inertia, partial)
@@ -68,11 +71,20 @@ def run_workloads(root)
     end
   end
   samples["Build 100 plain rows"] = measure(500) { plain.new(rows).to_inertia }
+  samples["Resolve 100 plain rows"] = measure(150) { resolve.call({rows: plain.new(rows).to_inertia}) }
   samples["Build 100 mixed rows"] = measure(250) { mixed.new(rows).to_inertia }
   samples["Resolve 100 mixed rows"] = measure(80) { resolve.call({rows: mixed.new(rows).to_inertia}) }
+  samples["Resolve one title in 100 rows"] = measure(150) { resolve.call({rows: mixed.new(rows).to_inertia}, one_title) }
+  samples["Resolve single plain row"] = measure(3_000) { resolve.call(plain.new(rows.first).to_inertia) }
   samples["Resolve scroll page"] = measure(3_000) { resolve.call(scroll.new(feed).to_inertia) }
   samples["Resolve full live page"] = measure(2_000) { resolve.call(page.new(lesson).to_inertia) }
   samples["Resolve title-only live page"] = measure(5_000) { resolve.call(page.new(lesson).to_inertia, partial) }
+
+  Alba::Inertia.config.lazy_by_default = false
+  results << resolve.call({rows: plain.new(rows.first(2)).to_inertia})
+  results << resolve.call({rows: mixed.new(rows.first(2)).to_inertia})
+  samples["Build 100 eager plain rows"] = measure(500) { plain.new(rows).to_inertia }
+  samples["Resolve 100 eager mixed rows"] = measure(80) { resolve.call({rows: mixed.new(rows).to_inertia}) }
 
   {results: results, samples: samples}
 end
