@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
+- `to_inertia` omits fields rejected by Alba conditions and honors `on_error :nullify`
+  for lazy reads. Eager serialization supports value-dependent selection and error handlers.
+
 - `to_inertia` now builds declared props when the resource object is `nil`.
   Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
 

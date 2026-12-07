@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "attribute_projection"
+
 module Alba
   module Inertia
     module Resource
+      include AttributeProjection
+
       def self.included(base)
         base.extend(ClassMethods)
       end
@@ -92,40 +96,23 @@ module Alba
       end
 
       def to_inertia
-        return inertia_attributes(object) unless Alba.collection?(object)
+        lazy = Alba::Inertia.config.lazy_by_default
+        collection = Alba.respond_to?(:collection?) ? Alba.collection?(object) : collection?
+        return inertia_attributes(object, lazy) unless collection
 
-        field_keys = Hash.new { |hash, name| hash[name] = transform_key(name) }
-        return object.map { |item| inertia_attributes(item, field_keys) }.to_a unless @_collection_key
-
-        object.to_h do |item|
-          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item, field_keys)]
+        fields = nil
+        map_inertia_collection do |item|
+          fields ||= enum_for(:each_inertia_field, lazy).to_a
+          inertia_attributes(item, lazy, fields)
         end
       end
 
       private
 
-      def inertia_attributes(item, field_keys = nil)
-        declarations = self.class.inertia_declarations
-        lazy = Alba::Inertia.config.lazy_by_default
-        props = {}
+      def map_inertia_collection
+        return object.map { |item| yield item }.to_a unless @_collection_key
 
-        self.class._attributes.each do |name, attribute|
-          key = field_keys ? field_keys[name] : transform_key(name)
-          declaration = declarations[name]
-          props[key] = if declaration
-            declaration.build(item, &inertia_reader(item, name, attribute))
-          elsif lazy
-            inertia_reader(item, name, attribute)
-          else
-            fetch_attribute(item, name, attribute)
-          end
-        end
-        props
-      end
-
-      def inertia_reader(item, name, attribute)
-        resource = self
-        -> { resource.__send__(:fetch_attribute, item, name, attribute) }
+        object.to_h { |item| [Alba.regularize_key(item.public_send(@_collection_key)), yield(item)] }
       end
     end
   end

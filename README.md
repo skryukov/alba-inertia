@@ -174,6 +174,33 @@ PasswordResetPage.new(nil).to_inertia
 # => { "title" => <Proc> }
 ```
 
+#### Alba field selection and error handling
+
+A record-level `if:` runs once per record while `to_inertia` builds the prop keys.
+A failed condition omits the field and its Inertia metadata. A passing optional
+or deferred field keeps its lazy value. For example, a title-only reload can
+check `row.published?` without loading comments.
+
+```ruby
+has_many :comments, resource: CommentResource,
+  if: proc { |row| row.published? }, inertia: :optional
+```
+
+A two-argument predicate such as `proc { |row, value| ... }` requires the value
+up front. Alba evaluates it in its usual order. `within:` also controls which
+associations appear.
+
+`on_error :nullify` returns `nil` for a failed lazy read at the declared prop key.
+`on_nil` receives Alba's transformed output key. To omit a lazy prop, put the
+condition in `if:`. Returning `Alba::REMOVE_KEY` from its value raises an error
+because Inertia has already selected that key.
+
+With `config.lazy_by_default = false`, Alba can apply a custom `select`,
+`on_error :ignore`, or an error-handler block before the gem wraps the accepted
+fields. These policies may read optional and deferred fields while building the
+response. In lazy mode, a resource using one of these policies raises
+`ArgumentError` before reading its fields.
+
 #### `.as_json` - For standard JSON
 
 Returns normal data (Typelizer, API endpoints):

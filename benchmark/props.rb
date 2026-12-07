@@ -37,6 +37,10 @@ def run_workloads(root)
     attribute(:details, inertia: {defer: {group: "details"}}) { [] }
     attribute(:tags, inertia: {merge: {match_on: "id"}}) { [] }
   end
+  conditional = Class.new(plain) do
+    on_error :nullify
+    attribute(:label, if: proc { |row| row.fetch(:count).positive? }) { |row| row.fetch(:title) }
+  end
   scroll = Class.new(resource) do
     attribute(:items, inertia: {scroll: {scroll: :pagination, wrapper: "data"}}) { |row| {data: row.fetch(:items)} }
   end
@@ -59,6 +63,7 @@ def run_workloads(root)
     resolve.call({rows: mixed.new(rows.first(2)).to_inertia}),
     resolve.call({rows: mixed.new(rows.first(2)).to_inertia}, one_title),
     resolve.call(plain.new(rows.first).to_inertia),
+    resolve.call({rows: conditional.new(rows.first(2)).to_inertia}),
     resolve.call(scroll.new(feed).to_inertia),
     resolve.call(page.new(lesson).to_inertia),
     resolve.call(page.new(lesson).to_inertia, partial)
@@ -72,6 +77,7 @@ def run_workloads(root)
   end
   samples["Build 100 plain rows"] = measure(500) { plain.new(rows).to_inertia }
   samples["Resolve 100 plain rows"] = measure(150) { resolve.call({rows: plain.new(rows).to_inertia}) }
+  samples["Resolve 100 conditional rows"] = measure(120) { resolve.call({rows: conditional.new(rows).to_inertia}) }
   samples["Build 100 mixed rows"] = measure(250) { mixed.new(rows).to_inertia }
   samples["Resolve 100 mixed rows"] = measure(80) { resolve.call({rows: mixed.new(rows).to_inertia}) }
   samples["Resolve one title in 100 rows"] = measure(150) { resolve.call({rows: mixed.new(rows).to_inertia}, one_title) }

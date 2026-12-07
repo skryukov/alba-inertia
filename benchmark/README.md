@@ -27,3 +27,18 @@ Each revision runs in a fresh Ruby process with the same bundle. The harness ver
 A separate eight-round comparison isolates the runtime changes since the previous spike (`ee7413e`). Resolving 100 mixed rows fell from 1,587 to 1,507 µs (5.0%), and selecting only `rows.0.title` fell from 672 to 606 µs (9.8%). Building 100 eager plain rows fell from 222 to 103 µs (53.5%). Reusing transformed field names costs three allocations per collection. Reading eager fields directly saves two allocations per ordinary field.
 
 The harness also measures class definition separately. Declaring 16 deferred fields took 23.0 µs on PR #16 and 53.9 µs on the rewrite.
+
+## Cost of honoring Alba field selection
+
+A separate run compared the issue #12 fix with the preceding runtime spike (`1483f1e`) using the same eight-round protocol. The conditional fixture has five ordinary fields and one field with a passing record-level `if:` predicate. Both revisions produce identical output on that fixture. Regression specs cover rejected predicates and failing reads, where the output intentionally changes.
+
+| Build and resolve | Before, µs | After, µs | Objects before | Objects after |
+| --- | ---: | ---: | ---: | ---: |
+| 100 plain rows | 522.4 | 533.4 | 1,733 | 1,739 |
+| 100 conditional rows | 659.4 | 683.7 | 2,233 | 2,240 |
+| 100 mixed rows | 1,617.5 | 1,640.9 | 8,304 | 8,313 |
+| Only `rows.0.title` in 100 mixed rows | 653.3 | 654.0 | 4,658 | 4,667 |
+| Single plain row | 6.9 | 8.0 | 37 | 37 |
+| Scroll page | 10.6 | 11.1 | 63 | 63 |
+| Full live page | 13.9 | 15.0 | 71 | 71 |
+| Title-only live visit | 6.6 | 7.4 | 50 | 50 |
