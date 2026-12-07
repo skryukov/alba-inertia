@@ -80,11 +80,21 @@ class CoursesIndexResource < ApplicationResource
   has_many :items, inertia: { scroll: ->(obj) { obj.meta } }
   has_many :items, inertia: { scroll: ->(obj) { obj.meta }, wrapper: 'data' }
 
+  # Live props (inertia_rails 3.24+). A symbol reads an assign or record method.
+  has_many :messages, inertia: { live: :chat_lesson }
+
+  # A callable receives the resource object. An array names one composite stream.
+  attribute :incoming, inertia: { live: ->(page) { [page[:chat_lesson], :messages] if page[:chat_lesson] } } do
+    nil
+  end
+
   # Once prop
   has_many :plans, inertia: :once
   has_many :plans, inertia: { once: { key: 'active_plans', expires_in: 1.hour, fresh: ->(obj) { obj.fresh? } } }
 end
 ```
+
+A stream source that returns `nil` leaves the prop at its usual value and emits no live listener. Set the value and the stream source according to the user's access. Broadcast to the same stream with `InertiaRails.broadcast`.
 
 #### Separate `inertia_prop` declaration
 

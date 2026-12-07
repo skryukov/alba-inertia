@@ -7,7 +7,13 @@ module Alba
 
       class << self
         def build(evaluation_block, options, object = nil)
-          if options[:optional]
+          if options.key?(:live)
+            raise ArgumentError, "live: cannot be combined with other prop types" unless options.except(:live, :throttle).empty?
+            stream = resolve_live_stream(options[:live], object)
+            return default_value(evaluation_block) if stream.nil?
+
+            ::InertiaRails.live(stream, throttle: options[:throttle], &evaluation_block)
+          elsif options[:optional]
             wrap_optional(evaluation_block, options[:optional], object)
           elsif options[:once]
             wrap_once(evaluation_block, options[:once], object)
@@ -22,11 +28,25 @@ module Alba
           elsif options[:cache]
             wrap_cache(evaluation_block, options[:cache], object)
           else
-            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
+            default_value(evaluation_block)
           end
         end
 
         private
+
+        def default_value(block)
+          Alba::Inertia.config.lazy_by_default ? block : block.call
+        end
+
+        def resolve_live_stream(source, object)
+          if source.is_a?(Symbol)
+            object.is_a?(Hash) ? object[source] : object&.public_send(source)
+          elsif source.respond_to?(:call)
+            source.call(object)
+          else
+            raise ArgumentError, "live: requires a symbol or callable"
+          end
+        end
 
         def wrap_always(value_block, _opts, _object)
           ::InertiaRails.always(&value_block)
