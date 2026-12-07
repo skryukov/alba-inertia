@@ -7,15 +7,14 @@ module Alba
 
       def initialize(options)
         scroll = options.fetch(:scroll)
+        @keywords = options.slice(*KEYS)
         if scroll.is_a?(Hash)
           @source = scroll[:scroll]
-          @keywords = scroll.slice(*KEYS)
-        else
-          unless scroll == true || scroll.is_a?(Symbol) || scroll.is_a?(Proc)
-            raise ArgumentError, "Invalid scroll option. Expected Symbol, Proc, Hash, or true."
-          end
+          @keywords.merge!(scroll.slice(*KEYS))
+        elsif scroll == true || scroll.is_a?(Symbol) || scroll.respond_to?(:call)
           @source = scroll
-          @keywords = options.slice(:defer, :group)
+        else
+          raise ArgumentError, "Invalid scroll option. Expected Symbol, callable, Hash, or true."
         end
       end
 
@@ -29,19 +28,21 @@ module Alba
         case @source
         when true then detect_metadata(record)
         when Symbol then read(record, @source)
-        when Proc then @source.call(record)
-        else @source
+        else @source.respond_to?(:call) ? @source.call(record) : @source
         end
       end
 
       def read(record, key)
-        if record.respond_to?(:[])
+        return record[key] if record.is_a?(Hash)
+        return record.public_send(key) if record.respond_to?(key)
+        return unless record.respond_to?(:[])
+
+        # Some indexable records accept only integers or known member names.
+        begin
           record[key]
-        elsif record.respond_to?(key)
-          record.public_send(key)
+        rescue IndexError, NameError, TypeError
+          nil
         end
-      rescue
-        nil
       end
 
       def detect_metadata(record)
