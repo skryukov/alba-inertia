@@ -3,6 +3,7 @@
 require_relative "inertia/version"
 require_relative "inertia/configuration"
 require_relative "inertia/controller"
+require_relative "inertia/scroll_options"
 require_relative "inertia/prop_builder"
 require_relative "inertia/resource"
 
