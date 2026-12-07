@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "attribute_projection"
+
 module Alba
   module Inertia
     module Resource
+      include AttributeProjection
+
       def self.included(base)
         base.extend(ClassMethods)
       end
@@ -44,8 +48,7 @@ module Alba
         alias_method :has_many, :association
 
         # Mark an attribute or association to be wrapped with Inertia props.
-        # This does NOT change the attribute definition itself - it only stores metadata
-        # that will be used when .to_inertia is called.
+        # The declaration is shared by all instances of this resource.
         #
         # @example Mark existing association as optional
         #   has_many :courses, serializer: CourseResource
@@ -57,89 +60,59 @@ module Alba
         # @example Merge with custom options
         #   inertia_prop :metadata, merge: { match_on: :id, prepend: 'meta_' }
         def inertia_prop(name, **options)
-          inertia_metadata[name] = options.freeze
-          auto_typelize_from_inertia(name, options)
+          declaration = PropDeclaration.compile(options)
+          @inertia_declarations = inertia_declarations.merge(name.to_sym => declaration).freeze
+          if respond_to?(:typelize) && declaration.optional_on_first_load?
+            typelize(name.to_sym => [optional: true])
+          end
         end
 
         def inertia_metadata
-          @inertia_metadata ||= begin
-            metadata = {}
-            if superclass.respond_to?(:inertia_metadata) && superclass != Alba::Resource
-              parent_metadata = superclass.inertia_metadata
-              metadata.merge!(parent_metadata) unless parent_metadata.empty?
-            end
-            metadata
+          inertia_declarations.transform_values(&:options).freeze
+        end
+
+        def inertia_declarations
+          @inertia_declarations ||= if superclass.respond_to?(:inertia_declarations)
+            superclass.inertia_declarations
+          else
+            {}.freeze
           end
         end
 
         private
 
         def extract_inertia_metadata(name, options)
-          return unless options.key?(:inertia)
+          value = options.delete(:inertia)
+          return unless value
 
-          inertia_opts = parse_inertia_option(options.delete(:inertia))
-          inertia_prop(name, **inertia_opts) if inertia_opts.present?
-        end
-
-        def parse_inertia_option(value)
-          case value
-          when Symbol
-            # inertia: :optional => { optional: true }
-            {value => true}
-          when Array
-            # inertia: [:optional, :defer] => { optional: true, defer: true }
-            value.each_with_object({}) { |key, hash| hash[key] = true }
-          when Hash
-            # inertia: { defer: true } or { defer: { merge: true } } => unchanged
-            value
-          else
-            {}
+          keywords = case value
+          when Symbol then {value => true}
+          when Array then value.index_with(true)
+          when Hash then value
+          else raise ArgumentError, "inertia: expected a Symbol, Array, or Hash, got #{value.inspect}"
           end
-        end
-
-        def auto_typelize_from_inertia(name, inertia_opts)
-          return unless respond_to?(:typelize)
-
-          should_be_optional = inertia_opts[:optional].present? || inertia_opts[:defer].present?
-
-          typelize(name.to_sym => [optional: true]) if should_be_optional
+          inertia_prop(name, **keywords) unless keywords.empty?
         end
       end
 
       def to_inertia
-        return inertia_attributes(object) unless Alba.collection?(object)
-        return object.map { |item| inertia_attributes(item) }.to_a unless @_collection_key
+        lazy = Alba::Inertia.config.lazy_by_default
+        collection = Alba.respond_to?(:collection?) ? Alba.collection?(object) : collection?
+        return project_inertia_fields(Row.new(object), lazy).props unless collection
 
-        object.to_h do |item|
-          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item)]
+        fields = nil
+        map_inertia_collection do |item|
+          fields ||= project_inertia_fields(CollectionFields.new, lazy)
+          fields.row(item)
         end
       end
 
       private
 
-      def inertia_attributes(item)
-        metadata = self.class.inertia_metadata
-        result = {}
+      def map_inertia_collection
+        return object.map { |item| yield item }.to_a unless @_collection_key
 
-        self.class._attributes.each do |attr_name, attr_body|
-          attr_name_str = transform_key(attr_name)
-
-          evaluation_block = build_evaluation_block(item, attr_name, attr_body)
-
-          result[attr_name_str] = if metadata.key?(attr_name)
-            PropBuilder.build(evaluation_block, metadata[attr_name], item)
-          else
-            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
-          end
-        end
-
-        result
-      end
-
-      def build_evaluation_block(item, attr_name, attr_body)
-        serializer = self
-
-        -> { serializer.send(:fetch_attribute, item, attr_name, attr_body) }
+        object.to_h { |item| [Alba.regularize_key(item.public_send(@_collection_key)), yield(item)] }
       end
     end
   end

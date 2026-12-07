@@ -7,13 +7,25 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Added
+
+- Standalone live props with an optional throttle on Inertia Rails 3.24 and later.
+
 ### Changed
 
 - `to_inertia` serializes each item in a collection and preserves its Inertia prop options.
   If a resource summarizes the collection itself, pass it in a hash (for example,
   `SummaryResource.new({cards: cards})`) and read the collection from that field.
+- Invalid prop types, conflicting declarations and unknown wrapper keywords now
+  raise `ArgumentError` when the resource class loads. Replace `[:optional, :defer]`
+  with the intended type.
+- `inertia_metadata` returns a frozen snapshot. Update a field with `inertia_prop`.
+  Live fields and fields with a callable `fresh:` may return closures from `to_inertia`.
 
 ### Fixed
+
+- `to_inertia` omits fields rejected by Alba conditions and honors `on_error :nullify`
+  for lazy reads. Eager serialization supports value-dependent selection and error handlers.
 
 - `to_inertia` now builds declared props when the resource object is `nil`.
   Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])

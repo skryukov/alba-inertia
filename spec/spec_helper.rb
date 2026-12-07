@@ -6,7 +6,15 @@ require "rails"
 require "inertia_rails"
 require "alba/inertia"
 
+module InertiaPageExamples
+  def resolve_props(props, **visit)
+    InertiaRails::PropsResolver.new(props, evaluator: InertiaRails::PropEvaluator.new(self), visit: visit).resolve
+  end
+end
+
 RSpec.configure do |config|
+  config.include InertiaPageExamples
+
   # Enable flags like --only-failures and --next-failure
   config.example_status_persistence_file_path = ".rspec_status"
 
