@@ -9,12 +9,20 @@ module Alba
         scroll = options.fetch(:scroll)
         @keywords = options.slice(*KEYS)
         if scroll.is_a?(Hash)
+          scroll.assert_valid_keys(:scroll, *KEYS)
           @source = scroll[:scroll]
-          @keywords.merge!(scroll.slice(*KEYS))
+          nested = scroll.slice(*KEYS)
+          @keywords.merge!(nested) do |key, outer, inner|
+            raise ArgumentError, "Conflicting scroll option: #{key.inspect}" unless outer == inner
+            inner
+          end
         elsif scroll == true || scroll.is_a?(Symbol) || scroll.respond_to?(:call)
           @source = scroll
         else
           raise ArgumentError, "Invalid scroll option. Expected Symbol, callable, Hash, or true."
+        end
+        if @keywords[:defer] && @keywords[:defer] != true
+          raise ArgumentError, "scroll: defer must be a boolean"
         end
       end
 
@@ -37,16 +45,15 @@ module Alba
       end
 
       def read(record, key)
-        return record[key] if record.is_a?(Hash)
-        return record.public_send(key) if record.respond_to?(key)
-        return unless record.respond_to?(:[])
-
-        # Some indexable records accept only integers or known member names.
-        begin
-          record[key]
-        rescue IndexError, NameError, TypeError
-          nil
+        if record.respond_to?(:[])
+          # Preserve the index-first lookup for records that expose both interfaces.
+          begin
+            return record[key]
+          rescue IndexError, NameError, TypeError
+            # Integer-only indices and unknown struct members can still have an accessor.
+          end
         end
+        record.public_send(key) if record.respond_to?(key)
       end
 
       def detect_metadata(record)

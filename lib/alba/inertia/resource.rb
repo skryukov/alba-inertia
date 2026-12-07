@@ -90,13 +90,15 @@ module Alba
             # inertia: :optional => { optional: true }
             {value => true}
           when Array
-            # inertia: [:optional, :defer] => { optional: true, defer: true }
+            # inertia: [:scroll, :defer] => { scroll: true, defer: true }
             value.index_with(true)
           when Hash
             # inertia: { defer: true } or { defer: { merge: true } } => unchanged
             value
-          else
+          when nil, false
             {}
+          else
+            raise ArgumentError, "inertia: expected a Symbol, Array, or Hash, got #{value.inspect}"
           end
         end
       end
@@ -114,13 +116,19 @@ module Alba
 
       def inertia_attributes(item)
         declarations = self.class.inertia_declarations
-        read_attribute = method(:fetch_attribute)
+        props = {}
 
-        self.class._attributes.to_h do |name, attribute|
-          declaration = declarations.fetch(name, PropDeclaration::PLAIN)
-          read = -> { read_attribute.call(item, name, attribute) }
-          [transform_key(name), declaration.build(item, &read)]
+        self.class._attributes.each do |name, attribute|
+          read = inertia_reader(item, name, attribute)
+          declaration = declarations[name]
+          props[transform_key(name)] = declaration ? declaration.build(item, &read) : PropDeclaration.ordinary_value(read)
         end
+        props
+      end
+
+      def inertia_reader(item, name, attribute)
+        resource = self
+        -> { resource.__send__(:fetch_attribute, item, name, attribute) }
       end
     end
   end

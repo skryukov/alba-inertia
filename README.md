@@ -108,6 +108,23 @@ class CoursesIndexResource < ApplicationResource
 end
 ```
 
+#### Declaration validation and introspection
+
+Both forms validate the declaration when the resource class loads. A typo such as
+`inertia: :optinal` raises `ArgumentError`. Choose one prop type per field.
+For example, replace `[:optional, :defer]` with `:optional` for a field loaded on
+request, or `:defer` for a field loaded automatically after the first visit.
+Deferred scroll supports `[:scroll, :defer]`. Put modifiers inside their prop's
+options, as in `{ optional: { once: true } }`. Cache store options are forwarded
+to the adapter.
+
+`ResourceClass.inertia_metadata` returns a frozen snapshot keyed by field symbols.
+Use `inertia_prop :field, ...` to replace a declaration. With lazy evaluation,
+`to_inertia` returns a closure for a live field or a field with a callable
+`fresh:`. The Inertia resolver evaluates the closure when it selects the
+field. Code inspecting a page can read listener and once metadata from the
+resolved response.
+
 ### Controller Integration
 
 ```ruby

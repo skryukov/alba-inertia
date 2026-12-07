@@ -479,17 +479,11 @@ RSpec.describe Alba::Inertia::Resource do
       expect(test_resource_class.inertia_metadata[:analytics]).to eq(defer: {merge: true, group: "test"})
     end
 
-    it "supports array format" do
-      test_resource_class.attribute :data, inertia: [:optional, :defer] do |obj|
-        obj[:data]
-      end
+    it "accepts the array shorthand for deferred scroll" do
+      test_resource_class.attribute(:data, inertia: [:scroll, :defer]) { [1] }
+      resource = test_resource_class.new({scroll_meta: valid_page_meta})
 
-      resource = test_resource_class.new({data: "test"})
-      result = resource.to_inertia
-
-      # First matching option should be used (optional)
-      expect(result["data"]).to be_a(InertiaRails::OptionalProp)
-      expect(test_resource_class.inertia_metadata[:data]).to eq(optional: true, defer: true)
+      expect(resource.to_inertia.fetch("data")).to be_deferred
     end
 
     it "supports scroll in symbol format" do

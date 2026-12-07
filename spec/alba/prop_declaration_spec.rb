@@ -32,6 +32,16 @@ RSpec.describe "Inertia prop declarations" do
     expect { page.new(record).to_inertia }.to raise_error(RuntimeError, "page calculation failed")
   end
 
+  it "uses the indexed pagination value when a record also defines the named method", skip: !defined?(InertiaRails::PropEvaluator) do
+    record = Struct.new(:index) do
+      def [](key) = index.fetch(key)
+      def pagination = raise("unexpected accessor call")
+    end.new({pagination: pagination})
+    page.attribute(:items, inertia: {scroll: :pagination}) { [] }
+    _, metadata = resolve_props(page.new(record).to_inertia)
+    expect(metadata.fetch(:scrollProps).fetch("items").fetch(:currentPage)).to eq(1)
+  end
+
   it "marks flat and nested deferred props optional for Typelizer", skip: !defined?(InertiaRails::PropEvaluator) do
     expect(page).to receive(:typelize).with(flat: [optional: true])
     expect(page).to receive(:typelize).with(nested: [optional: true])
@@ -79,6 +89,20 @@ RSpec.describe "Inertia prop declarations" do
     expect(metadata).not_to have_key(:liveProps)
   end
 
+  it "rejects misspellings and unsupported combinations during declaration" do
+    expect { page.attribute(:title, inertia: :optinal) { 1 } }.to raise_error(ArgumentError, /optinal/)
+    expect { page.attribute(:title, inertia: [:optional, :defer]) { 1 } }.to raise_error(ArgumentError, /optional.*defer/)
+    expect { page.inertia_prop(:items, scroll: :pagy, defer: {group: "list"}) }.to raise_error(ArgumentError, /scroll.*defer/)
+    expect { page.inertia_prop(:items, defer: {gruop: "list"}) }.to raise_error(ArgumentError, /gruop/)
+    expect { page.inertia_prop(:items, scroll: {scroll: :pagy, wraper: "data"}) }.to raise_error(ArgumentError, /wraper/)
+    expect { page.inertia_prop(:items, optional: {cache: {expires_in: 300}}) }.to raise_error(ArgumentError, /requires a :key/)
+    expect { page.inertia_prop(:items, scroll: {scroll: :pagy, wrapper: "data"}, wrapper: "rows") }
+      .to raise_error(ArgumentError, /Conflicting scroll option: :wrapper/)
+    expect { page.inertia_prop(:items, cache: {key: "x", optional: true}) }.to raise_error(ArgumentError, /optional/)
+    expect { page.inertia_prop(:items, defer: {merge: {match_on: "id"}}) }.to raise_error(ArgumentError, /merge must be a boolean/)
+    expect(page.inertia_metadata).to be_empty
+  end
+
   it "rejects a live source inside another prop's options" do
     [{defer: {live: :lesson}}, {cache: {key: "items", live: :lesson}}, {optional: {cache: {live: :lesson}}}].each do |options|
       expect { page.inertia_prop(:items, **options) }.to raise_error(ArgumentError, /live: cannot be combined/)
@@ -95,6 +119,34 @@ RSpec.describe "Inertia prop declarations" do
     2.times { expect(page.new({}).to_inertia.fetch("labels")).to be_cached }
     expect(child.new({}).to_inertia.fetch("labels")).to be_a(InertiaRails::AlwaysProp)
     expect(page.inertia_metadata.fetch(:labels)).to eq(optional: {cache: {key: "labels"}})
+  end
+
+  it "exposes metadata as a snapshot and replaces it through the declaration DSL" do
+    page.attributes :name
+    page.inertia_prop :name, optional: true
+    snapshot = page.inertia_metadata
+    expect { snapshot.delete(:name) }.to raise_error(FrozenError)
+    page.inertia_prop :name, always: true
+    expect(snapshot.fetch(:name)).to eq(optional: true)
+    expect(page.new({name: "A"}).to_inertia.fetch("name")).to be_a(InertiaRails::AlwaysProp)
+  end
+
+  it "retains the direct builder entry point" do
+    read = -> { "A" }
+    prop = Alba::Inertia::PropBuilder.build(read, {optional: true})
+    expect(prop).to be_a(InertiaRails::OptionalProp)
+    expect(prop.call(self)).to eq("A")
+  end
+
+  it "passes nested merge paths through without mutating match conditions", skip: !defined?(InertiaRails::PropEvaluator) do
+    settings = {match_on: ["category"], prepend: {"data" => "id"}}
+    page.attribute(:items, inertia: {merge: settings}) { {data: []} }
+    2.times do
+      _, metadata = resolve_props(page.new({}).to_inertia)
+      expect(metadata.fetch(:prependProps)).to eq(["items.data"])
+      expect(metadata.fetch(:matchPropsOn)).to contain_exactly("items.category", "items.data.id")
+    end
+    expect(settings[:match_on]).to eq(["category"])
   end
 
   it "keeps a nil stream eager when ordinary props are eager", skip: !InertiaRails.respond_to?(:live) do
