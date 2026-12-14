@@ -525,17 +525,18 @@ RSpec.describe Alba::Inertia::Resource do
       expect(test_resource_class.inertia_metadata[:analytics]).to eq(defer: {merge: true, group: "test"})
     end
 
-    it "supports array format" do
-      test_resource_class.attribute :data, inertia: [:optional, :defer] do |obj|
-        obj[:data]
-      end
+    it "rejects unknown and conflicting prop types when declaring the field" do
+      expect { test_resource_class.attribute(:data, inertia: :optinal) { 1 } }
+        .to raise_error(ArgumentError, /optinal/)
+      expect { test_resource_class.attribute(:data, inertia: [:optional, :defer]) { 1 } }
+        .to raise_error(ArgumentError, /optional.*defer/)
+      expect(test_resource_class.inertia_metadata).to be_empty
+    end
 
-      resource = test_resource_class.new({data: "test"})
-      result = resource.to_inertia
-
-      # First matching option should be used (optional)
-      expect(result["data"]).to be_a(InertiaRails::OptionalProp)
-      expect(test_resource_class.inertia_metadata[:data]).to eq(optional: true, defer: true)
+    it "supports deferred scroll in array form" do
+      test_resource_class.attribute(:items, inertia: [:scroll, :defer]) { [] }
+      props = test_resource_class.new({scroll_meta: valid_page_meta}).to_inertia
+      expect(props.fetch("items")).to be_deferred
     end
 
     it "supports scroll in symbol format" do

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "active_support/core_ext/hash/keys"
+
 module Alba
   module Inertia
     module Resource
@@ -57,7 +59,7 @@ module Alba
         # @example Merge with custom options
         #   inertia_prop :metadata, merge: { match_on: :id, prepend: 'meta_' }
         def inertia_prop(name, **options)
-          validate_live_prop(options) if options.key?(:live)
+          validate_inertia_options(options)
           inertia_metadata[name.to_sym] = options.freeze
           auto_typelize_from_inertia(name, options)
         end
@@ -74,6 +76,17 @@ module Alba
         end
 
         private
+
+        def validate_inertia_options(options)
+          return validate_live_prop(options) if options.key?(:live)
+
+          types = %i[optional once scroll defer merge always cache]
+          modifiers = options[:scroll] ? %i[group wrapper] : []
+          options.assert_valid_keys(*types, *modifiers)
+          types.delete(:defer) if options[:scroll] # Scroll handles its own defer flag.
+          active = types.select { |type| options[type] }
+          raise ArgumentError, "Conflicting Inertia prop types: #{active.join(", ")}" if active.size > 1
+        end
 
         def validate_live_prop(options)
           raise ArgumentError, "live: requires inertia_rails 3.24 or newer" unless ::InertiaRails.respond_to?(:live)
@@ -95,7 +108,7 @@ module Alba
             # inertia: :optional => { optional: true }
             {value => true}
           when Array
-            # inertia: [:optional, :defer] => { optional: true, defer: true }
+            # inertia: [:scroll, :defer] => { scroll: true, defer: true }
             value.each_with_object({}) { |key, hash| hash[key] = true }
           when Hash
             # inertia: { defer: true } or { defer: { merge: true } } => unchanged
