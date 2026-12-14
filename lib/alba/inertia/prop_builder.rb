@@ -4,6 +4,8 @@ module Alba
   module Inertia
     class PropBuilder
       ONCE_KEYS = %i[once key expires_in fresh]
+      MERGE_KEYS = %i[match_on append prepend] + ONCE_KEYS
+      DEFER_KEYS = %i[group rescue deep_merge merge cache] + MERGE_KEYS
 
       class << self
         def build(evaluation_block, options, object = nil)
@@ -76,9 +78,16 @@ module Alba
           end
         end
 
+        def merge_options(opts, keys)
+          options = opts.slice(*keys)
+          # Inertia adds paths to match_on when append or prepend is a hash.
+          options[:match_on] = options[:match_on].dup if options[:match_on].is_a?(Array)
+          options
+        end
+
         def wrap_defer(value_block, opts, _object)
           if opts.is_a?(Hash)
-            options = opts.slice(:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS)
+            options = merge_options(opts, DEFER_KEYS)
             options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
 
             ::InertiaRails.defer(**options, &value_block)
@@ -89,7 +98,7 @@ module Alba
 
         def wrap_merge(value_block, opts, _object)
           if opts.is_a?(Hash)
-            options = opts.slice(:match_on, *ONCE_KEYS)
+            options = merge_options(opts, MERGE_KEYS)
             ::InertiaRails.merge(**options, &value_block)
           else
             ::InertiaRails.merge(&value_block)
@@ -97,7 +106,7 @@ module Alba
         end
 
         def wrap_scroll(value_block, opts, object, all_options = {})
-          extra = all_options.slice(:defer, :group)
+          extra = all_options.slice(:defer, :group, :wrapper)
 
           case opts
           when Symbol
@@ -109,7 +118,7 @@ module Alba
             metadata = opts.call(object)
             ::InertiaRails.scroll(metadata: metadata, **extra, &value_block)
           when Hash
-            options = build_scroll_options(opts, object)
+            options = extra.merge!(build_scroll_options(opts, object))
             ::InertiaRails.scroll(**options, &value_block)
           when TrueClass
             # scroll: true => auto-detect metadata

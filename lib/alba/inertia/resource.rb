@@ -122,8 +122,9 @@ module Alba
           return unless respond_to?(:typelize)
 
           scroll = inertia_opts[:scroll]
-          deferred_scroll = scroll.is_a?(Hash) && scroll[:defer]
-          return unless inertia_opts[:optional] || inertia_opts[:defer] || deferred_scroll
+          deferred = inertia_opts[:defer]
+          deferred = scroll.fetch(:defer, deferred) if scroll.is_a?(Hash)
+          return unless inertia_opts[:optional] || deferred
 
           typelize(name.to_sym => [optional: true])
         end
