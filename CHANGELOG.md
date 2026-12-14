@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
+- Forward `rescue` on deferred props, `append` and `prepend` on merge and deferred props,
+  and the top-level `wrapper` option on scroll props.
 - `to_inertia` omits fields rejected by `if:` or `within:` from props and metadata,
   and honors `on_nil` and `on_error :nullify` during lazy evaluation. (#12)
 - Attributes and association aliases declared with string names now keep
