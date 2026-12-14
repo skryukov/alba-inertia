@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Changed
 
+- Unknown or conflicting top-level Inertia prop types now raise `ArgumentError` when the resource loads. (#13)
 - `to_inertia` now raises `ArgumentError` for value-dependent `if:` conditions,
   custom `select`, `on_error :ignore` and error handler blocks on page resources.
   Use an `if:` condition that takes only the record to omit a prop. (#12)
