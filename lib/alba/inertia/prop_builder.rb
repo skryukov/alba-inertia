@@ -36,7 +36,7 @@ module Alba
             wrap_cache(read, options[:cache], live_options)
           elsif options.key?(:live)
             return read.call if live_options.empty?
-            ::InertiaRails.live(live_options[:live], throttle: live_options[:throttle], &read)
+            ::InertiaRails::LiveProp.new(**live_options, &read)
           else
             Alba::Inertia.config.lazy_by_default ? read : read.call
           end

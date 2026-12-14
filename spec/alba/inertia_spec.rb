@@ -141,6 +141,14 @@ RSpec.describe Alba::Inertia::Resource do
         expect(listeners).to eq(rows.map { |row| InertiaRails.live(row[:lesson], :messages).live_metadata })
       end
 
+      it "subscribes to each stream returned by the source" do
+        source = ->(row) { {streams: [row[:project], row[:team]]} }
+        test_resource_class.attribute(:stats, inertia: {live: source, throttle: 250}) { 42 }
+        _, metadata = resolve(test_resource_class.new({project: "project-1", team: "team-2"}))
+
+        expect(metadata[:liveProps]["stats"]).to eq(InertiaRails.live(streams: %w[project-1 team-2], throttle: 250).live_metadata)
+      end
+
       it "subscribes on the first visit and reads a deferred value only on demand" do
         calls = []
         source = ->(row) {
