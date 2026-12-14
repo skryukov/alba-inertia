@@ -94,6 +94,7 @@ class CoursesIndexResource < ApplicationResource
 end
 ```
 
+By default, partial reloads skip both the stream lookup and the value for omitted props.
 A stream source that returns `nil` leaves the prop at its usual value and emits no live listener. Set the value and the stream source according to the user's access. Broadcast to the same stream with `InertiaRails.broadcast`.
 
 #### Separate `inertia_prop` declaration

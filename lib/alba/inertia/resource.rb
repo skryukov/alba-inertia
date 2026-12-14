@@ -57,6 +57,7 @@ module Alba
         # @example Merge with custom options
         #   inertia_prop :metadata, merge: { match_on: :id, prepend: 'meta_' }
         def inertia_prop(name, **options)
+          validate_live_prop(options) if options.key?(:live)
           inertia_metadata[name] = options.freeze
           auto_typelize_from_inertia(name, options)
         end
@@ -73,6 +74,13 @@ module Alba
         end
 
         private
+
+        def validate_live_prop(options)
+          raise ArgumentError, "live: requires inertia_rails 3.24 or newer" unless ::InertiaRails.respond_to?(:live)
+          raise ArgumentError, "live: cannot be combined with other prop types" unless options.except(:live, :throttle).empty?
+          source = options[:live]
+          raise ArgumentError, "live: requires a symbol or callable" unless source.is_a?(Symbol) || source.respond_to?(:call)
+        end
 
         def extract_inertia_metadata(name, options)
           return unless options.key?(:inertia)

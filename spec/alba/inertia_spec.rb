@@ -38,15 +38,54 @@ RSpec.describe Alba::Inertia::Resource do
   end
 
   describe "#to_inertia" do
+    it "reports the required adapter version before looking up a live stream" do
+      allow(InertiaRails).to receive(:respond_to?).and_call_original
+      allow(InertiaRails).to receive(:respond_to?).with(:live).and_return(false)
+      stream = ->(_) { raise "unexpected lookup" }
+      expect { test_resource_class.attribute(:incoming, inertia: {live: stream}) { 1 } }
+        .to raise_error(ArgumentError, /inertia_rails 3.24/)
+    end
+
     describe "live props", skip: !InertiaRails.respond_to?(:live) && "Live props require inertia_rails 3.24+" do
       before do
         allow(InertiaRails.configuration).to receive(:live_streams_secret).and_return("test-stream-secret")
       end
 
-      def resolve(resource)
-        InertiaRails::PropsResolver.new(resource.to_inertia, evaluator: ->(prop) {
-          prop.is_a?(Proc) ? prop.call : prop.call(self)
-        }).resolve
+      def resolve(resource, **visit)
+        InertiaRails::PropsResolver.new(resource.to_inertia, evaluator: InertiaRails::PropEvaluator.new(self), visit: visit).resolve
+      end
+
+      it "only reads the stream and value when the partial reload selects the prop" do
+        calls = []
+        stream = ->(row) {
+          calls << :stream
+          row.fetch(:lesson)
+        }
+        test_resource_class.attributes :title
+        test_resource_class.attribute(:messages, inertia: {live: stream}) {
+          calls << :value
+          []
+        }
+        resource = test_resource_class.new({title: "Hi", lesson: "lesson-42"})
+
+        expect(resolve(resource, component: true, only: ["title"])).to eq([{title: "Hi"}, {}])
+        expect(calls).to be_empty
+
+        props, metadata = resolve(resource, component: true, only: ["messages"])
+        expect(calls).to eq([:stream, :value])
+        expect(props).to eq(messages: [])
+        expect(metadata.fetch(:liveProps).fetch("messages")).to eq(InertiaRails.live("lesson-42").live_metadata)
+      end
+
+      it "returns the ordinary eager value when the stream is nil and lazy props are disabled" do
+        allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
+        test_resource_class.attribute(:incoming, inertia: {live: :lesson}) { false }
+        expect(test_resource_class.new({lesson: nil}).to_inertia).to eq("incoming" => false)
+      end
+
+      it "reports invalid sources before a partial reload can skip them" do
+        expect { test_resource_class.attribute(:incoming, inertia: {live: true}) { nil } }
+          .to raise_error(ArgumentError, /symbol or callable/)
       end
 
       it "subscribes to the stream identified by a page assign" do
@@ -61,7 +100,7 @@ RSpec.describe Alba::Inertia::Resource do
         row = Struct.new(:lesson).new("lesson-42")
         test_resource_class.attribute(:title, inertia: {live: :lesson, throttle: 250}) { raise "evaluated too early" }
 
-        prop = test_resource_class.new(row).to_inertia.fetch("title")
+        prop = InertiaRails::PropEvaluator.new(self).call(test_resource_class.new(row).to_inertia.fetch("title"))
         expect(prop.live_metadata).to eq(InertiaRails.live("lesson-42", throttle: 250).live_metadata)
       end
 
@@ -70,15 +109,15 @@ RSpec.describe Alba::Inertia::Resource do
         test_resource_class.attribute(:incoming, inertia: {live: stream}) { nil }
         rows = [{lesson: "lesson-1"}, {lesson: "lesson-2"}]
 
-        listeners = test_resource_class.new(rows).to_inertia.map { |row| row.fetch("incoming").live_metadata }
+        props = test_resource_class.new(rows).to_inertia
+        _, metadata = InertiaRails::PropsResolver.new({rows: props}, evaluator: InertiaRails::PropEvaluator.new(self)).resolve
+        listeners = metadata.fetch(:liveProps).values_at("rows.0.incoming", "rows.1.incoming")
         expect(listeners).to eq(rows.map { |row| InertiaRails.live(row[:lesson], :messages).live_metadata })
       end
 
       it "rejects a live scroll prop instead of silently ignoring either option" do
-        test_resource_class.inertia_prop :messages, scroll: :pagy, live: :lesson
-        test_resource_class.attributes :messages
-
-        expect { test_resource_class.new({messages: []}).to_inertia }.to raise_error(ArgumentError, /live: cannot be combined/)
+        expect { test_resource_class.inertia_prop :messages, scroll: :pagy, live: :lesson }
+          .to raise_error(ArgumentError, /live: cannot be combined/)
       end
 
       it "keeps the ordinary prop and emits no listener when the stream resolves to nil" do
@@ -725,8 +764,9 @@ RSpec.describe Alba::Inertia::Resource do
       test_resource_class.has_many :posts, serializer: nested_resource_class, inertia: {live: :chat_lesson}
 
       props = test_resource_class.new({posts: [{id: 1, name: "Hello"}], chat_lesson: "lesson-42"}).to_inertia
-      expect(props["posts"]).to be_a(InertiaRails::LiveProp)
-      expect(props["posts"].call(self)).to eq([{"id" => 1, "name" => "Hello"}])
+      prop = InertiaRails::PropEvaluator.new(self).call(props["posts"])
+      expect(prop).to be_a(InertiaRails::LiveProp)
+      expect(prop.call(self)).to eq([{"id" => 1, "name" => "Hello"}])
     end
 
     it "supports scroll on has_many association" do

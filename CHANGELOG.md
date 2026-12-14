@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning].
 
 ## [Unreleased]
 
+### Added
+
+- Live props with a symbol or callable stream source and optional throttle on Inertia Rails 3.24+. (#16)
+
 ### Changed
 
 - `to_inertia` serializes each item in a collection and preserves its Inertia prop options.

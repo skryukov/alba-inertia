@@ -6,17 +6,13 @@ module Alba
       ONCE_KEYS = %i[once key expires_in fresh]
 
       class << self
-        def build(evaluation_block, options, object = nil)
-          if options.key?(:live)
-            raise ArgumentError, "live: cannot be combined with other prop types" unless options.except(:live, :throttle).empty?
-            stream = resolve_live_stream(options[:live], object)
-            return default_value(evaluation_block) if stream.nil?
-
-            ::InertiaRails.live(stream, throttle: options[:throttle], &evaluation_block)
-          elsif options[:optional]
+        def build(evaluation_block, options, object = nil, lazy: Alba::Inertia.config.lazy_by_default)
+          if options[:optional]
             wrap_optional(evaluation_block, options[:optional], object)
           elsif options[:once]
             wrap_once(evaluation_block, options[:once], object)
+          elsif options.key?(:live)
+            wrap_live(evaluation_block, options, object, lazy)
           elsif options[:scroll]
             wrap_scroll(evaluation_block, options[:scroll], object, options)
           elsif options[:defer]
@@ -28,24 +24,24 @@ module Alba
           elsif options[:cache]
             wrap_cache(evaluation_block, options[:cache], object)
           else
-            default_value(evaluation_block)
+            lazy ? evaluation_block : evaluation_block.call
           end
         end
 
         private
 
-        def default_value(block)
-          Alba::Inertia.config.lazy_by_default ? block : block.call
-        end
-
-        def resolve_live_stream(source, object)
-          if source.is_a?(Symbol)
-            object.is_a?(Hash) ? object[source] : object&.public_send(source)
-          elsif source.respond_to?(:call)
-            source.call(object)
-          else
-            raise ArgumentError, "live: requires a symbol or callable"
+        def wrap_live(read, options, object, lazy)
+          source = options.fetch(:live)
+          # Inertia filters the closure before evaluating it in the controller.
+          resolve = lambda do
+            stream = if source.is_a?(Symbol)
+              object.is_a?(Hash) ? object[source] : object&.public_send(source)
+            else
+              source.call(object)
+            end
+            stream.nil? ? read.call : ::InertiaRails.live(stream, throttle: options[:throttle], &read)
           end
+          lazy ? resolve : resolve.call
         end
 
         def wrap_always(value_block, _opts, _object)
