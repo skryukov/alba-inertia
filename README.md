@@ -6,7 +6,7 @@ Seamless integration between [Alba](https://github.com/okuramasafumi/alba) seria
 
 ## Features
 
-- Support for all Inertia prop types: optional, deferred, and merge props
+- Optional, deferred, once, merge, scroll, always, cached and live props
 - Lazy evaluation for efficient data loading on partial reloads
 - Auto-detection of resource classes based on controller/action naming
 
@@ -16,12 +16,39 @@ Seamless integration between [Alba](https://github.com/okuramasafumi/alba) seria
 
 ## Installation
 
-Add to your Gemfile:
+Requires Ruby 3.2+ and Alba 3.6+. Live props require Inertia Rails 3.24+.
+
+Add the gems to your Gemfile.
 
 ```ruby
 gem "alba"
 gem "inertia_rails"
 gem "alba-inertia"
+```
+
+## Upgrading from 0.1.x
+
+- **Field selection.** Use a condition that only needs the record. Remove the second
+  parameter even if the block ignores it. Move page-level `select`, `on_error :ignore`
+  and custom error handlers to an explicit condition where possible. If a failed
+  read should keep the key and return `nil`, use `on_error :nullify`.
+- **Collections.** Passing an array now serializes each item. For a page that
+  summarizes a collection, pass a hash such as `SummaryResource.new({posts: posts})`
+  and read `page[:posts]` in the attribute block.
+- **Missing records.** A resource built with `nil` now evaluates selected fields.
+  Guard record-dependent fields or pass an empty props hash if the page has no data.
+- **Prop options.** Unknown or conflicting top-level prop types now raise when the class loads.
+  Replace `[:optional, :defer]` with `:optional` to load only on request, or
+  `:defer` for an automatic follow-up request. Place `live` and `throttle` alongside
+  the prop type, as in `inertia: { defer: true, live: :chat_room }`.
+
+For example, replace a condition that reads the serialized value with a check
+the record can answer before Inertia requests the prop.
+
+```ruby
+attribute :stats, if: proc { |post| post.published? }, inertia: :optional do |post|
+  post.expensive_stats
+end
 ```
 
 ## Usage
@@ -90,7 +117,7 @@ class CoursesIndexResource < ApplicationResource
 
   # Once prop
   has_many :plans, inertia: :once
-  has_many :plans, inertia: { once: { key: 'active_plans', expires_in: 1.hour, fresh: ->(obj) { obj.fresh? } } }
+  has_many :plans, inertia: { once: { key: 'active_plans', expires_in: 1.hour } }
 end
 ```
 
