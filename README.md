@@ -158,36 +158,17 @@ attribute :notes, if: proc { |post| post.published? }, inertia: :optional do |po
 end
 ```
 
-A condition that takes both the record and the value makes Alba read the
-value while building props, even on partial reloads.
+Inertia needs the keys before it can choose which values to load.
+Use a symbol or a condition that takes just the record. A two-argument
+condition such as `proc { |post, value| post.published? }` raises
+`ArgumentError` even if it ignores the second argument. Remove `value`
+to keep the prop lazy.
 
-Lazy reads honor `on_nil` and `on_error :nullify`. A nullified prop keeps
-its transformed key so partial reloads can still request it.
-
-A custom `select`, `on_error :ignore`, or an `on_error` block can drop or
-rename a key after reading its value. By default, `to_inertia` raises
-`ArgumentError` before reading any fields on a page using these hooks.
-Use eager evaluation for that page to let Alba choose the keys first.
-
-```ruby
-page.to_inertia(eager: true)
-```
-
-If your controller calls `to_inertia` automatically, opt in on the page resource.
-
-```ruby
-def to_inertia
-  super(eager: true)
-end
-```
-
-Eager evaluation reads **all** values up front, including optional and
-deferred props. Inertia still controls which props reach the client.
-Use it if a value can return `Alba::REMOVE_KEY` too. Returning that marker
-from a lazy prop raises `ArgumentError` because Inertia already selected the key.
-
-With `lazy_by_default = false`, plain fields are eager. Wrapped values stay
-lazy unless one of the key-changing hooks above requires eager evaluation.
+`to_inertia` honors `within:`, `on_nil` and `on_error :nullify`. It rejects a
+custom `select`, `on_error :ignore` or an error handler block on the page
+resource. These hooks can omit or rename keys after reading a value.
+Use a record-based `if:` to omit a prop. Nested Alba resources can still
+use their own selection and error handling.
 
 #### `.as_json` - For standard JSON
 

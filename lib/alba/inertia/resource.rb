@@ -1,12 +1,8 @@
 # frozen_string_literal: true
 
-require_relative "serialization"
-
 module Alba
   module Inertia
     module Resource
-      include Serialization
-
       def self.included(base)
         base.extend(ClassMethods)
       end
@@ -108,6 +104,85 @@ module Alba
 
           typelize(name.to_sym => [optional: true]) if should_be_optional
         end
+      end
+
+      def to_inertia
+        raise ArgumentError, "Use if: instead of select to omit Inertia props" if @_select_arity
+        if @_on_error == :ignore || @_on_error.is_a?(Proc)
+          raise ArgumentError, "Inertia props support only on_error :raise or :nullify"
+        end
+        return inertia_attributes(object) unless Alba.collection?(object)
+
+        fields = @_attributes.map { |name, body| [name, body, transform_key(name)] }
+        return object.map { |item| inertia_attributes(item, fields) }.to_a unless @_collection_key
+
+        object.to_h do |item|
+          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item, fields)]
+        end
+      end
+
+      private
+
+      def inertia_attributes(item, fields = @_attributes)
+        metadata = self.class.inertia_metadata
+        lazy = Alba::Inertia.config.lazy_by_default
+        props = {}
+        fields.each do |name, body, key|
+          key ||= transform_key(name)
+          if body.is_a?(Alba::ConditionalAttribute)
+            raise ArgumentError, "Use a record-only if: for #{name}" if inertia_condition_requires_value?(body)
+            condition = body
+            body = inertia_condition_body(item, condition)
+            next if body.equal?(Alba::REMOVE_KEY)
+          end
+          next if body.is_a?(Alba::Association) && !check_within(body.name.to_sym)
+
+          options = metadata[name]
+          if !lazy && !options
+            value = inertia_value(item, key, body, condition)
+            props[key] = value unless value.equal?(Alba::REMOVE_KEY)
+          else
+            read = build_evaluation_block(item, key, body, condition)
+            props[key] = options ? PropBuilder.build(read, options, item) : read
+          end
+        end
+        props
+      end
+
+      def build_evaluation_block(item, key, body, condition)
+        resource = self # Inertia runs the block in the controller context.
+        -> { resource.__send__(:inertia_value, item, key, body, condition, lazy: true) }
+      end
+
+      def inertia_condition_requires_value?(attribute)
+        condition = attribute.instance_variable_get(:@condition)
+        condition.is_a?(Proc) && condition.arity >= 2
+      end
+
+      def inertia_condition_body(item, condition)
+        condition.with_passing_condition(resource: self, object: item) { |body| body }
+      rescue Alba::Error, FrozenError, TypeError
+        raise
+      rescue
+        raise unless @_on_error == :nullify
+        nil
+      end
+
+      def inertia_value(item, key, body, condition, lazy: false)
+        return if body.nil? # Nullified predicate failure
+        value = fetch_attribute(item, key, body)
+        # Alba applies on_nil to both the body and its enclosing condition.
+        value = instance_exec(item, key, condition, &nil_handler) if condition && value.nil? && nil_handler
+      rescue Alba::Error, FrozenError, TypeError
+        raise
+      rescue
+        raise unless @_on_error == :nullify
+        nil
+      else
+        if lazy && value.equal?(Alba::REMOVE_KEY)
+          raise ArgumentError, "A lazy prop returned REMOVE_KEY. Use if: to omit #{key}."
+        end
+        value
       end
     end
   end

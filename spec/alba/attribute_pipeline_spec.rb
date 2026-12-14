@@ -71,29 +71,6 @@ RSpec.describe "Alba field selection in Inertia props" do
     expect(resource.to_inertia.transform_values(&:call)).to eq(resource.serializable_hash)
   end
 
-  it "applies eager select to values before building their wrappers" do
-    allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
-    page.define_method(:select) { |_key, value| !value.nil? }
-    page.attribute(:keep, inertia: :always) { false }
-    page.attribute(:drop, inertia: :defer) { nil }
-    page.attribute(:name) { "x" }
-    resource = page.new(Object.new)
-    props = resource.to_inertia
-    expect(props.keys).to eq(resource.serializable_hash.keys)
-    expect(props.fetch("keep")).to be_a(InertiaRails::AlwaysProp)
-    expect(resolve_props(props)).to eq([{keep: false, name: "x"}, {}])
-  end
-
-  it "passes the original attribute to a three-argument select on Alba versions that support it" do
-    skip "Alba only supports two-argument select" unless page.respond_to?(:_select_arity)
-    allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
-    page.define_method(:select) { |_key, _value, attribute| attribute.is_a?(Proc) }
-    page.attributes :name
-    page.attribute(:label) { "x" }
-    resource = page.new(Struct.new(:name).new("Ada"))
-    expect(resource.to_inertia).to eq("label" => "x").and eq(resource.serializable_hash)
-  end
-
   it "applies on_error to the predicate and preserves its optional wrapper" do
     page.on_error :nullify
     page.attribute(:broken, if: proc { raise "predicate failed" }, inertia: :optional) { raise "unexpected read" }
@@ -102,44 +79,10 @@ RSpec.describe "Alba field selection in Inertia props" do
     expect(resolve_props(resource.to_inertia, component: true, only: ["broken"]).first).to eq(broken: nil)
   end
 
-  it "keeps the keys chosen by an eager error handler" do
-    page.on_error { |_error, _row, key| (key == :broken) ? [:fallback, false] : Alba::REMOVE_KEY }
-    page.attribute(:broken) { raise "rename" }
-    page.attribute(:hidden) { raise "omit" }
-    resource = page.new(Object.new)
-    expect { resource.to_inertia }.to raise_error(ArgumentError, /on_error.*lazy_by_default/)
-
-    allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
-    expect(resource.to_inertia).to eq(fallback: false)
-  end
-
   it "reports a value-dependent select before reading lazy props" do
     page.define_method(:select) { |_key, value| !value.nil? }
     page.attribute(:slow, inertia: :optional) { raise "unexpected read" }
-    expect { page.new(Object.new).to_inertia }.to raise_error(ArgumentError, /select.*lazy_by_default/)
-  end
-
-  it "supports on_error :ignore in eager mode and reports it in lazy mode" do
-    page.on_error :ignore
-    page.attribute(:bad) { raise "omit me" }
-    page.attribute(:ok) { nil }
-    resource = page.new(Object.new)
-    expect { resource.to_inertia }.to raise_error(ArgumentError, /on_error.*lazy_by_default/)
-
-    allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
-    expect(resource.to_inertia).to eq(resource.serializable_hash)
-  end
-
-  it "lets Alba evaluate value-dependent conditions in its own order" do
-    reads = 0
-    page.attribute(:value, if: proc { |_row, second| second.even? }) { reads += 1 }
-    page.attribute(:hidden, if: proc { |_row, value| value }, inertia: :defer) { false }
-    resource = page.new(Object.new)
-    expected = resource.serializable_hash
-    alba_reads = reads
-    reads = 0
-    expect(resource.to_inertia.transform_values(&:call)).to eq(expected)
-    expect(reads).to eq(alba_reads)
+    expect { page.new(Object.new).to_inertia }.to raise_error(ArgumentError, /select/)
   end
 
   it "preserves on_nil for a passing condition even when the body handler returns nil" do
@@ -162,21 +105,10 @@ RSpec.describe "Alba field selection in Inertia props" do
     page.on_nil { Alba::REMOVE_KEY }
     page.attribute(:value, if: proc { true }) { nil }
     resource = page.new(Object.new)
-    expect { resolve_props(resource.to_inertia) }.to raise_error(ArgumentError, /REMOVE_KEY.*if:/)
+    expect { resolve_props(resource.to_inertia) }.to raise_error(ArgumentError, /REMOVE_KEY/)
 
     allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
     expect(resource.to_inertia).to eq(resource.serializable_hash).and be_empty
-  end
-
-  it "applies eager error handlers to plain and wrapped fields in the same row" do
-    allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
-    page.on_error { |_error, _row, key| [:"fallback_#{key}", false] }
-    page.attribute(:plain) { raise "plain" }
-    page.attribute(:wrapped, inertia: :always) { raise "wrapped" }
-    props = page.new(Object.new).to_inertia
-    expect(props.fetch(:fallback_plain)).to be(false)
-    expect(props.fetch(:fallback_wrapped)).to be_a(InertiaRails::AlwaysProp)
-    expect(resolve_props(props).first).to eq(fallback_plain: false, fallback_wrapped: false)
   end
 
   it "does not let on_error swallow invalid Inertia declarations" do
@@ -198,55 +130,6 @@ RSpec.describe "Alba field selection in Inertia props" do
     expect(checks).to eq(2)
     expect(props.fetch("b").fetch("title").call).to eq("B")
     expect(checks).to eq(2)
-  end
-
-  it "isolates value-dependent selection from unrelated fields on a partial reload" do
-    reads = []
-    page.attributes :title
-    page.attribute(:rating, if: proc { |_row, rating| rating.positive? }) do
-      reads << :rating
-      3
-    end
-    page.attribute(:unrelated) { reads << :unrelated }
-    page.attribute(:optional, inertia: :optional) { reads << :optional }
-    resource = page.new({title: "Hi"})
-    props = resource.to_inertia
-    expect(reads).not_to be_empty
-    expect(reads.uniq).to eq([:rating])
-    expect(resolve_props(props, component: true, only: ["title"]).first).to eq(title: "Hi")
-    expect(reads.uniq).to eq([:rating])
-  end
-
-  it "uses a cached value after the predicate and omits rejected deferred metadata" do
-    reads = 0
-    page.attribute(:visible, inertia: :optional, if: proc { |_row, n| n > 0 }) { reads += 1 }
-    page.attribute(:hidden, inertia: :defer, if: proc { |_row, n| n > 0 }) { 0 }
-    page.attributes :title
-    props = page.new({title: "A"}).to_inertia
-    count = reads
-    expect(resolve_props(props)).to eq([{title: "A"}, {}])
-    expect(resolve_props(props, component: true, only: ["visible"]).first).to eq(visible: 1)
-    expect(reads).to eq(count)
-  end
-
-  it "allows select per call and shows the cost of opting into eager selection" do
-    reads = []
-    page.define_method(:select) { |_key, v| !v.nil? }
-    page.attributes :title
-    page.attribute(:details, inertia: :optional) {
-      reads << :details
-      42
-    }
-    page.attribute(:hidden, inertia: :defer) { nil }
-    resource = page.new({title: "T"})
-    expect { resource.to_inertia }.to raise_error(ArgumentError, /select/)
-    expect(reads).to be_empty
-    props = resource.to_inertia(eager: true)
-    expect(resolve_props(props, component: true, only: ["title"])).to eq([{title: "T"}, {}])
-    expect(reads).to eq([:details])
-    expect(resolve_props(props, component: true, only: ["details"]).first).to eq(details: 42)
-    expect(reads).to eq([:details])
-    expect { resource.to_inertia }.to raise_error(ArgumentError, /select/)
   end
 
   it "leaves optional fields unread when only plain fields default to eager" do
@@ -274,44 +157,6 @@ RSpec.describe "Alba field selection in Inertia props" do
     expect(resolve_props(props).first.as_json).to eq("member" => {"active" => false})
   end
 
-  it "preserves wrapped field names chosen by the error handler and drops rejected ones" do
-    page.on_error { |_error, _row, key| (key == :bad) ? [:replacement, 42] : Alba::REMOVE_KEY }
-    page.attribute(:bad, inertia: :optional) { raise "renamed" }
-    page.attribute(:missing, inertia: :defer) { raise "gone" }
-    page.attribute(:title) { "A" }
-    props = page.new(nil).to_inertia(eager: true)
-    expect(resolve_props(props)).to eq([{title: "A"}, {}])
-    expect(resolve_props(props, component: true, only: ["replacement"]).first).to eq(replacement: 42)
-  end
-
-  it "lets Alba omit even a wrapped nil before Inertia records metadata" do
-    page.on_nil { Alba::REMOVE_KEY }
-    page.attribute(:hidden, inertia: :defer) { nil }
-    page.attribute(:empty, inertia: :optional) { nil }
-    page.attribute(:title, inertia: {optional: false}) { "A" }
-    resource = page.new(Object.new)
-    expect { resolve_props(resource.to_inertia, component: true, only: ["empty"]) }.to raise_error(ArgumentError, /REMOVE_KEY/)
-    props = resource.to_inertia(eager: true)
-    expect(props).to eq("title" => "A")
-    expect(resolve_props(props)).to eq([{title: "A"}, {}])
-  end
-
-  it "can opt a resource into eager selection for zero-argument controller calls" do
-    page.class_eval do
-      attributes :title, :blank
-
-      def select(_key, value)
-        !value.nil?
-      end
-
-      def to_inertia
-        super(eager: true)
-      end
-    end
-    expect(page.new({title: "A", blank: nil}).to_inertia).to eq("title" => "A")
-    expect(Alba::Inertia.config.lazy_by_default).to be(true)
-  end
-
   it "keeps a conditional string-named attribute optional even when the condition passes" do
     page.attribute("notes", if: proc { true }, inertia: :optional) { "private" }
     props = page.new(nil).to_inertia
@@ -323,17 +168,9 @@ RSpec.describe "Alba field selection in Inertia props" do
     child = Class.new { include Alba::Resource }
     child.attributes :id
     page.one :user, resource: child, key: "account", if: proc { true }, inertia: :defer
-    props = page.new({user: {id: 42}}).to_inertia(eager: true)
+    props = page.new({user: {id: 42}}).to_inertia
     expect(resolve_props(props).first).to be_empty
     expect(props.fetch("account")).to be_a(InertiaRails::DeferProp)
-  end
-
-  it "keeps the original wrapper if a selected value is false" do
-    page.define_method(:select) { |_key, v| !v.nil? }
-    page.attribute(:one, inertia: :optional) { false }
-    page.attribute(:two, inertia: :optional) { 2 }
-    props = page.new(nil).to_inertia(eager: true)
-    expect(resolve_props(props, component: true, only: ["one", "two"]).first).to eq(one: false, two: 2)
   end
 
   it "keeps the transformed key for a lazy nullified predicate and value" do
@@ -342,11 +179,77 @@ RSpec.describe "Alba field selection in Inertia props" do
     page.on_error :nullify
     page.attribute(:first_name, if: proc { raise "oops" }, inertia: :optional) { "never" }
     page.attribute(:last_name, inertia: :optional) { raise "oops" }
-    [true, false].each do |eager|
-      props = page.new(nil).to_inertia(eager: eager)
+    [true, false].each do |lazy|
+      allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(lazy)
+      props = page.new(nil).to_inertia
       expect(resolve_props(props, component: true, only: ["firstName", "lastName"]).first).to eq(firstName: nil, lastName: nil)
     end
   ensure
     Alba.inflector = nil
+  end
+
+  [true, false].each do |lazy|
+    context "with lazy_by_default = #{lazy}" do
+      before { allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(lazy) }
+
+      it "never runs skipped optional, cached or deferred readers" do
+        calls = []
+        page.attribute(:title) { "Title" }
+        page.attribute(:optional, if: proc { true }, inertia: :optional) { calls << :optional }
+        page.attribute(:deferred, inertia: :defer) { calls << :deferred }
+        page.attribute(:cached, inertia: {cache: "items"}) { calls << :cached }
+        expect(resolve_props(page.new({}).to_inertia, component: true, only: ["title"])).to eq([{title: "Title"}, {}])
+        expect(calls).to be_empty
+      end
+
+      it "rejects a value-dependent condition without reading the wrapped field" do
+        reads = 0
+        page.on_error :nullify
+        page.attribute(:stats, inertia: :defer, if: proc { |_, n| n > 0 }) { reads += 1 }
+        expect { page.new(nil).to_inertia }.to raise_error(ArgumentError, /record-only/)
+        expect(reads).to eq(0)
+      end
+
+      it "rejects a second argument even when the predicate ignores it" do
+        page.attribute(:stats, if: proc { |post, _value| post.present? }) { raise "unexpected read" }
+        expect { page.new({id: 1}).to_inertia }.to raise_error(ArgumentError, /record-only.*stats/)
+      end
+
+      [:select, :ignore, :handler].each do |policy|
+        it "rejects #{policy} before reading wrapped values" do
+          reads = []
+          case policy
+          when :select then page.define_method(:select) { |_, value| !value.nil? }
+          when :ignore then page.on_error :ignore
+          when :handler then page.on_error { Alba::REMOVE_KEY }
+          end
+          page.attribute(:title) { reads << :title }
+          page.attribute(:details, inertia: :optional) { reads << :details }
+          expect { page.new(nil).to_inertia }.to raise_error(ArgumentError, /select|on_error/)
+          expect(reads).to be_empty
+        end
+      end
+    end
+  end
+end
+
+RSpec.describe "Plain eager props follow the same selection rules" do
+  [:select, :ignore, :handler, :value].each do |policy|
+    it "rejects #{policy} on the page even with the global lazy default off" do
+      allow(Alba::Inertia.config).to receive(:lazy_by_default).and_return(false)
+      page = Class.new do
+        include Alba::Resource
+
+        helper Alba::Inertia::Resource
+      end
+      case policy
+      when :select then page.define_method(:select) { |_, v| !v.nil? }
+      when :ignore then page.on_error :ignore
+      when :handler then page.on_error { Alba::REMOVE_KEY }
+      when :value then page.attribute(:stat, if: proc { |_, n| n > 0 }) { raise "unexpected read" }
+      end
+      page.attributes :name
+      expect { page.new({name: "Ada"}).to_inertia }.to raise_error(ArgumentError, /select|on_error|record-only/)
+    end
   end
 end
