@@ -38,6 +38,10 @@ RSpec.describe Alba::Inertia::Resource do
   end
 
   describe "#to_inertia" do
+    def resolve(resource, **visit)
+      InertiaRails::PropsResolver.new(resource.to_inertia, evaluator: InertiaRails::PropEvaluator.new(self), visit: visit).resolve
+    end
+
     it "reports the required adapter version before looking up a live stream" do
       allow(InertiaRails).to receive(:respond_to?).and_call_original
       allow(InertiaRails).to receive(:respond_to?).with(:live).and_return(false)
@@ -49,10 +53,6 @@ RSpec.describe Alba::Inertia::Resource do
     describe "live props", skip: !InertiaRails.respond_to?(:live) && "Live props require inertia_rails 3.24+" do
       before do
         allow(InertiaRails.configuration).to receive(:live_streams_secret).and_return("test-stream-secret")
-      end
-
-      def resolve(resource, **visit)
-        InertiaRails::PropsResolver.new(resource.to_inertia, evaluator: InertiaRails::PropEvaluator.new(self), visit: visit).resolve
       end
 
       it "only reads the stream and value when both the condition and partial reload select the prop" do
@@ -298,6 +298,34 @@ RSpec.describe Alba::Inertia::Resource do
       result = resource.to_inertia
 
       expect(result["meta"]).to be_a(InertiaRails::MergeProp)
+    end
+
+    it "lets Inertia rescue failed deferred props on a partial reload", skip: !defined?(InertiaRails::PropEvaluator) do
+      test_resource_class.attribute(:stats, inertia: {defer: {rescue: true}}) { raise "offline" }
+      props, metadata = resolve(test_resource_class.new({}), component: true, only: ["stats"])
+
+      expect(props).to be_empty
+      expect(metadata[:rescuedProps]).to eq(["stats"])
+    end
+
+    it "keeps merge paths stable across requests", skip: !defined?(InertiaRails::PropEvaluator) do
+      paths = {append: {"items" => "id"}, prepend: "notes", match_on: ["category"].freeze}
+      test_resource_class.attribute(:feed, inertia: {merge: paths}) { {} }
+      test_resource_class.attribute(:more, inertia: {defer: paths.merge(merge: true)}) { {} }
+
+      2.times do
+        _, metadata = resolve(test_resource_class.new({}), component: true, only: %w[feed more])
+        expect(metadata[:mergeProps]).to eq(%w[feed.items more.items])
+        expect(metadata[:prependProps]).to eq(%w[feed.notes more.notes])
+        expect(metadata[:matchPropsOn]).to eq(%w[feed.category feed.items.id more.category more.items.id])
+      end
+    end
+
+    it "merges the scroll wrapper from the flat options", skip: !defined?(InertiaRails::PropEvaluator) do
+      test_resource_class.attribute(:posts, inertia: {scroll: :meta, wrapper: "data"}) { {data: []} }
+      test_resource_class.attribute(:tags, inertia: {scroll: {scroll: :meta}, wrapper: "items"}) { {items: []} }
+      _, metadata = resolve(test_resource_class.new({meta: valid_page_meta}))
+      expect(metadata[:mergeProps]).to eq(%w[posts.data tags.items])
     end
 
     it "wraps always props" do
