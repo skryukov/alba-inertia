@@ -4,35 +4,45 @@ module Alba
   module Inertia
     class PropBuilder
       ONCE_KEYS = %i[once key expires_in fresh]
+      OPTIONAL_KEYS = %i[cache] + ONCE_KEYS
       MERGE_KEYS = %i[match_on append prepend] + ONCE_KEYS
       DEFER_KEYS = %i[group rescue deep_merge merge cache] + MERGE_KEYS
 
+      EMPTY_OPTIONS = {}.freeze
+
       class << self
         def build(evaluation_block, options, object = nil)
-          if options[:optional]
-            wrap_optional(evaluation_block, options[:optional], object)
-          elsif options[:once]
-            wrap_once(evaluation_block, options[:once], object)
-          elsif options.key?(:live)
-            wrap_live(evaluation_block, options, object)
-          elsif options[:scroll]
-            wrap_scroll(evaluation_block, options[:scroll], object, options)
-          elsif options[:defer]
-            wrap_defer(evaluation_block, options[:defer], object)
-          elsif options[:merge]
-            wrap_merge(evaluation_block, options[:merge], object)
-          elsif options[:always]
-            wrap_always(evaluation_block, options[:always], object)
-          elsif options[:cache]
-            wrap_cache(evaluation_block, options[:cache], object)
-          else
-            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
-          end
+          return wrap(evaluation_block, options, object) unless options.key?(:live)
+
+          resolve_live(options, object) { |keywords| wrap(evaluation_block, options, object, keywords) }
         end
 
         private
 
-        def wrap_live(read, options, object)
+        def wrap(read, options, object, live_options = EMPTY_OPTIONS)
+          if options[:optional]
+            ::InertiaRails.optional(**prop_options(options[:optional], OPTIONAL_KEYS), **live_options, &read)
+          elsif options[:once]
+            ::InertiaRails.once(**prop_options(options[:once], ONCE_KEYS), **live_options, &read)
+          elsif options[:scroll]
+            wrap_scroll(read, options[:scroll], object, options)
+          elsif options[:defer]
+            ::InertiaRails.defer(**prop_options(options[:defer], DEFER_KEYS), **live_options, &read)
+          elsif options[:merge]
+            ::InertiaRails.merge(**prop_options(options[:merge], MERGE_KEYS), &read)
+          elsif options[:always]
+            ::InertiaRails.always(**live_options, &read)
+          elsif options[:cache]
+            wrap_cache(read, options[:cache], live_options)
+          elsif options.key?(:live)
+            return read.call if live_options.empty?
+            ::InertiaRails::LiveProp.new(**live_options, &read)
+          else
+            Alba::Inertia.config.lazy_by_default ? read : read.call
+          end
+        end
+
+        def resolve_live(options, object)
           source = options.fetch(:live)
           # Inertia filters the closure before evaluating it in the controller.
           resolve = lambda do
@@ -41,67 +51,30 @@ module Alba
             else
               source.call(object)
             end
-            stream.nil? ? read.call : ::InertiaRails.live(stream, throttle: options[:throttle], &read)
+            yield(stream.nil? ? EMPTY_OPTIONS : {live: stream, throttle: options[:throttle]})
           end
-          Alba::Inertia.config.lazy_by_default ? resolve : resolve.call
+          # The partial filter must see AlwaysProp before it decides to skip a key.
+          return resolve.call if options[:always] || !Alba::Inertia.config.lazy_by_default
+
+          resolve
         end
 
-        def wrap_always(value_block, _opts, _object)
-          ::InertiaRails.always(&value_block)
-        end
+        def prop_options(opts, keys)
+          return EMPTY_OPTIONS unless opts.is_a?(Hash)
 
-        def wrap_cache(value_block, opts, _object)
-          if opts.is_a?(Hash)
-            raise ArgumentError, "cache: hash requires a :key" unless opts.key?(:key)
-            ::InertiaRails.cache(opts[:key], **opts.except(:key), &value_block)
-          else
-            ::InertiaRails.cache(opts, &value_block)
-          end
-        end
-
-        def wrap_optional(value_block, opts, _object)
-          if opts.is_a?(Hash)
-            options = opts.slice(:cache, *ONCE_KEYS)
-            options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
-            ::InertiaRails.optional(**options, &value_block)
-          else
-            ::InertiaRails.optional(&value_block)
-          end
-        end
-
-        def wrap_once(value_block, opts, _object)
-          if opts.is_a?(Hash)
-            options = opts.slice(*ONCE_KEYS)
-            ::InertiaRails.once(**options, &value_block)
-          else
-            ::InertiaRails.once(&value_block)
-          end
-        end
-
-        def merge_options(opts, keys)
           options = opts.slice(*keys)
-          # Inertia adds paths to match_on when append or prepend is a hash.
+          # Inertia deletes the cache key and appends paths to match_on.
+          options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
           options[:match_on] = options[:match_on].dup if options[:match_on].is_a?(Array)
           options
         end
 
-        def wrap_defer(value_block, opts, _object)
+        def wrap_cache(value_block, opts, live_options)
           if opts.is_a?(Hash)
-            options = merge_options(opts, DEFER_KEYS)
-            options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
-
-            ::InertiaRails.defer(**options, &value_block)
+            raise ArgumentError, "cache: hash requires a :key" unless opts.key?(:key)
+            ::InertiaRails.cache(opts[:key], **opts.except(:key), **live_options, &value_block)
           else
-            ::InertiaRails.defer(&value_block)
-          end
-        end
-
-        def wrap_merge(value_block, opts, _object)
-          if opts.is_a?(Hash)
-            options = merge_options(opts, MERGE_KEYS)
-            ::InertiaRails.merge(**options, &value_block)
-          else
-            ::InertiaRails.merge(&value_block)
+            ::InertiaRails.cache(opts, **live_options, &value_block)
           end
         end
 

@@ -78,7 +78,10 @@ module Alba
         private
 
         def validate_inertia_options(options)
-          return validate_live_prop(options) if options.key?(:live)
+          if options.key?(:live)
+            validate_live_prop(options)
+            options = options.except(:live, :throttle)
+          end
 
           types = %i[optional once scroll defer merge always cache]
           modifiers = options[:scroll] ? %i[group wrapper] : []
@@ -86,11 +89,18 @@ module Alba
           types.delete(:defer) if options[:scroll] # Scroll handles its own defer flag.
           active = types.select { |type| options[type] }
           raise ArgumentError, "Conflicting Inertia prop types: #{active.join(", ")}" if active.size > 1
+          settings = options[active.first]
+          if settings.is_a?(Hash) && (settings.key?(:live) || settings.key?(:throttle))
+            raise ArgumentError, "Declare live: and throttle: as top-level Inertia options"
+          end
         end
 
         def validate_live_prop(options)
           raise ArgumentError, "live: requires inertia_rails 3.24 or newer" unless ::InertiaRails.respond_to?(:live)
-          raise ArgumentError, "live: cannot be combined with other prop types" unless options.except(:live, :throttle).empty?
+          defer = options[:defer]
+          if options[:scroll] || options[:merge] || (defer.is_a?(Hash) && (defer[:merge] || defer[:deep_merge]))
+            raise ArgumentError, "live: cannot be combined with merge or scroll"
+          end
           source = options[:live]
           raise ArgumentError, "live: requires a symbol or callable" unless source.is_a?(Symbol) || source.respond_to?(:call)
         end
