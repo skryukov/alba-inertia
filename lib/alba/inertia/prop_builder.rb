@@ -6,7 +6,7 @@ module Alba
       ONCE_KEYS = %i[once key expires_in fresh]
 
       class << self
-        def build(evaluation_block, options, object = nil)
+        def build(evaluation_block, options, object = nil, lazy: Alba::Inertia.config.lazy_by_default)
           if options[:optional]
             wrap_optional(evaluation_block, options[:optional], object)
           elsif options[:once]
@@ -22,7 +22,7 @@ module Alba
           elsif options[:cache]
             wrap_cache(evaluation_block, options[:cache], object)
           else
-            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
+            lazy ? evaluation_block : evaluation_block.call
           end
         end
 

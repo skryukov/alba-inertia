@@ -147,6 +147,48 @@ PasswordResetPage.new(nil).to_inertia
 # => { "title" => <Proc> }
 ```
 
+##### Field selection
+
+Use Alba's `if:` to omit a prop and its Inertia metadata. A condition that
+only needs the record runs once per row. The value stays lazy by default.
+
+```ruby
+attribute :notes, if: proc { |post| post.published? }, inertia: :optional do |post|
+  post.notes
+end
+```
+
+A condition that takes both the record and the value makes Alba read the
+value while building props, even on partial reloads.
+
+Lazy reads honor `on_nil` and `on_error :nullify`. A nullified prop keeps
+its transformed key so partial reloads can still request it.
+
+A custom `select`, `on_error :ignore`, or an `on_error` block can drop or
+rename a key after reading its value. By default, `to_inertia` raises
+`ArgumentError` before reading any fields on a page using these hooks.
+Use eager evaluation for that page to let Alba choose the keys first.
+
+```ruby
+page.to_inertia(eager: true)
+```
+
+If your controller calls `to_inertia` automatically, opt in on the page resource.
+
+```ruby
+def to_inertia
+  super(eager: true)
+end
+```
+
+Eager evaluation reads **all** values up front, including optional and
+deferred props. Inertia still controls which props reach the client.
+Use it if a value can return `Alba::REMOVE_KEY` too. Returning that marker
+from a lazy prop raises `ArgumentError` because Inertia already selected the key.
+
+With `lazy_by_default = false`, plain fields are eager. Wrapped values stay
+lazy unless one of the key-changing hooks above requires eager evaluation.
+
 #### `.as_json` - For standard JSON
 
 Returns normal data (Typelizer, API endpoints):

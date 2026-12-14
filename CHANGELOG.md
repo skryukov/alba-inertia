@@ -9,12 +9,19 @@ and this project adheres to [Semantic Versioning].
 
 ### Changed
 
+- A custom `select`, `on_error :ignore`, or an `on_error` block now raises
+  `ArgumentError` in lazy mode. Use `to_inertia(eager: true)` for that page
+  or set `lazy_by_default = false` globally. (#12)
 - `to_inertia` serializes each item in a collection and preserves its Inertia prop options.
   If a resource summarizes the collection itself, pass it in a hash (for example,
   `SummaryResource.new({cards: cards})`) and read the collection from that field.
 
 ### Fixed
 
+- `to_inertia` omits fields rejected by `if:` or `within:` from props and metadata,
+  and honors `on_nil` and `on_error :nullify` during lazy evaluation. (#12)
+- Attributes and association aliases declared with string names now keep
+  their Inertia options.
 - `to_inertia` now builds declared props when the resource object is `nil`.
   Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
 

@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "serialization"
+
 module Alba
   module Inertia
     module Resource
+      include Serialization
+
       def self.included(base)
         base.extend(ClassMethods)
       end
@@ -57,7 +61,7 @@ module Alba
         # @example Merge with custom options
         #   inertia_prop :metadata, merge: { match_on: :id, prepend: 'meta_' }
         def inertia_prop(name, **options)
-          inertia_metadata[name] = options.freeze
+          inertia_metadata[name.to_sym] = options.freeze
           auto_typelize_from_inertia(name, options)
         end
 
@@ -104,42 +108,6 @@ module Alba
 
           typelize(name.to_sym => [optional: true]) if should_be_optional
         end
-      end
-
-      def to_inertia
-        return inertia_attributes(object) unless Alba.collection?(object)
-        return object.map { |item| inertia_attributes(item) }.to_a unless @_collection_key
-
-        object.to_h do |item|
-          [Alba.regularize_key(item.public_send(@_collection_key)), inertia_attributes(item)]
-        end
-      end
-
-      private
-
-      def inertia_attributes(item)
-        metadata = self.class.inertia_metadata
-        result = {}
-
-        self.class._attributes.each do |attr_name, attr_body|
-          attr_name_str = transform_key(attr_name)
-
-          evaluation_block = build_evaluation_block(item, attr_name, attr_body)
-
-          result[attr_name_str] = if metadata.key?(attr_name)
-            PropBuilder.build(evaluation_block, metadata[attr_name], item)
-          else
-            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
-          end
-        end
-
-        result
-      end
-
-      def build_evaluation_block(item, attr_name, attr_body)
-        serializer = self
-
-        -> { serializer.send(:fetch_attribute, item, attr_name, attr_body) }
       end
     end
   end
