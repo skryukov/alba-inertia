@@ -11,6 +11,8 @@ module Alba
             wrap_optional(evaluation_block, options[:optional], object)
           elsif options[:once]
             wrap_once(evaluation_block, options[:once], object)
+          elsif options.key?(:live)
+            wrap_live(evaluation_block, options, object)
           elsif options[:scroll]
             wrap_scroll(evaluation_block, options[:scroll], object, options)
           elsif options[:defer]
@@ -27,6 +29,20 @@ module Alba
         end
 
         private
+
+        def wrap_live(read, options, object)
+          source = options.fetch(:live)
+          # Inertia filters the closure before evaluating it in the controller.
+          resolve = lambda do
+            stream = if source.is_a?(Symbol)
+              object.is_a?(Hash) ? object[source] : object&.public_send(source)
+            else
+              source.call(object)
+            end
+            stream.nil? ? read.call : ::InertiaRails.live(stream, throttle: options[:throttle], &read)
+          end
+          Alba::Inertia.config.lazy_by_default ? resolve : resolve.call
+        end
 
         def wrap_always(value_block, _opts, _object)
           ::InertiaRails.always(&value_block)
