@@ -57,7 +57,7 @@ module Alba
         # @example Merge with custom options
         #   inertia_prop :metadata, merge: { match_on: :id, prepend: 'meta_' }
         def inertia_prop(name, **options)
-          validate_live_prop(options) if options.key?(:live)
+          PropBuilder.validate!(options)
           inertia_metadata[name] = options.freeze
           auto_typelize_from_inertia(name, options)
         end
@@ -75,13 +75,6 @@ module Alba
 
         private
 
-        def validate_live_prop(options)
-          raise ArgumentError, "live: requires inertia_rails 3.24 or newer" unless ::InertiaRails.respond_to?(:live)
-          raise ArgumentError, "live: cannot be combined with other prop types" unless options.except(:live, :throttle).empty?
-          source = options[:live]
-          raise ArgumentError, "live: requires a symbol or callable" unless source.is_a?(Symbol) || source.respond_to?(:call)
-        end
-
         def extract_inertia_metadata(name, options)
           return unless options.key?(:inertia)
 
@@ -95,13 +88,15 @@ module Alba
             # inertia: :optional => { optional: true }
             {value => true}
           when Array
-            # inertia: [:optional, :defer] => { optional: true, defer: true }
+            # inertia: [:scroll, :defer] => { scroll: true, defer: true }
             value.each_with_object({}) { |key, hash| hash[key] = true }
           when Hash
             # inertia: { defer: true } or { defer: { merge: true } } => unchanged
             value
-          else
+          when nil, false
             {}
+          else
+            raise ArgumentError, "inertia: expected a symbol, array or hash, got #{value.inspect}"
           end
         end
 

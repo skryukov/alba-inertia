@@ -486,6 +486,76 @@ RSpec.describe Alba::Inertia::Resource do
     end
   end
 
+  describe "prop declaration errors" do
+    it "rejects misspelled types and conflicting wrappers before registering the field" do
+      expect { test_resource_class.attribute(:typo, inertia: :optinal) { 1 } }
+        .to raise_error(ArgumentError, /optinal/)
+      expect { test_resource_class.attribute(:both, inertia: [:optional, :defer]) { 2 } }
+        .to raise_error(ArgumentError, /optional.*defer/)
+      expect(test_resource_class.inertia_metadata).to be_empty
+      expect(test_resource_class.new({}).to_inertia).to be_empty
+    end
+
+    it "checks associations and separate declarations before replacing existing options" do
+      test_resource_class.inertia_prop :items, optional: true
+      expect { test_resource_class.has_many :items, inertia: {optional: true, merge: true} }
+        .to raise_error(ArgumentError, /optional.*merge/)
+      expect { test_resource_class.inertia_prop :items, defer: {gruop: "list"} }
+        .to raise_error(ArgumentError, /gruop/)
+      expect(test_resource_class.inertia_metadata.fetch(:items)).to eq(optional: true)
+    end
+
+    it "rejects options that would otherwise be dropped" do
+      expect { test_resource_class.attribute(:title, inertia: "optional") { 1 } }
+        .to raise_error(ArgumentError, /inertia:/)
+      expect { test_resource_class.inertia_prop :items, defer: true, group: "feed" }
+        .to raise_error(ArgumentError, /group/)
+      expect { test_resource_class.inertia_prop :items, scroll: :meta, defer: {group: "feed"} }
+        .to raise_error(ArgumentError, /scroll.*defer/)
+      expect { test_resource_class.inertia_prop :items, scroll: {scroll: :meta, wraper: "data"} }
+        .to raise_error(ArgumentError, /wraper/)
+      expect { test_resource_class.inertia_prop :items, defer: {merge: true, deep_merge: true} }
+        .to raise_error(ArgumentError, /merge.*deep_merge/)
+      expect { test_resource_class.inertia_prop :items, defer: {merge: {match_on: "id"}} }
+        .to raise_error(ArgumentError, /merge must be a boolean/)
+      expect { test_resource_class.inertia_prop :items, scroll: {scroll: :meta, wrapper: "data"}, wrapper: "other" }
+        .to raise_error(ArgumentError, /Conflicting scroll option: :wrapper/)
+      expect { test_resource_class.inertia_prop :items, optional: {live: :lesson} }
+        .to raise_error(ArgumentError, /live/)
+    end
+
+    it "leaves cache store options alone but rejects hidden prop types" do
+      test_resource_class.inertia_prop :items, cache: {key: "x", namespace: "pages"}
+      expect { test_resource_class.inertia_prop :items, cache: {key: "x", optional: true} }
+        .to raise_error(ArgumentError, /optional/)
+      expect { test_resource_class.inertia_prop :items, defer: {cache: {key: "x", live: :lesson}} }
+        .to raise_error(ArgumentError, /live/)
+    end
+
+    it "does not count disabled prop types as conflicts" do
+      test_resource_class.attribute(:name, inertia: {optional: false, defer: true}) { "A" }
+      expect(test_resource_class.new({}).to_inertia.fetch("name")).to be_a(InertiaRails::DeferProp)
+    end
+
+    it "preserves the documented flat scroll wrapper and nested defer option" do
+      test_resource_class.attribute(:items, inertia: {scroll: {scroll: :meta, defer: true}, wrapper: "data"}) { [] }
+      prop = test_resource_class.new({meta: valid_page_meta}).to_inertia.fetch("items")
+      expect(prop).to be_deferred
+      expect(prop.with_merge_intent("append").appends_at_paths).to eq(["data"])
+    end
+
+    it "preserves merge paths without mutating the declaration during repeated renders" do
+      paths = ["category"]
+      test_resource_class.attribute(:items, inertia: {merge: {match_on: paths, prepend: {"data" => "id"}}}) { [] }
+      2.times do
+        prop = test_resource_class.new({}).to_inertia.fetch("items")
+        expect(prop.prepends_at_paths).to eq(["data"])
+        expect(prop.match_on).to eq(["category", "data.id"])
+      end
+      expect(paths).to eq(["category"])
+    end
+  end
+
   describe "inertia: option on attribute" do
     it "supports symbol format" do
       test_resource_class.attribute :name, inertia: :optional do |obj|
@@ -522,17 +592,10 @@ RSpec.describe Alba::Inertia::Resource do
       expect(test_resource_class.inertia_metadata[:analytics]).to eq(defer: {merge: true, group: "test"})
     end
 
-    it "supports array format" do
-      test_resource_class.attribute :data, inertia: [:optional, :defer] do |obj|
-        obj[:data]
-      end
-
-      resource = test_resource_class.new({data: "test"})
-      result = resource.to_inertia
-
-      # First matching option should be used (optional)
-      expect(result["data"]).to be_a(InertiaRails::OptionalProp)
-      expect(test_resource_class.inertia_metadata[:data]).to eq(optional: true, defer: true)
+    it "accepts a deferred scroll prop in array form" do
+      test_resource_class.attribute(:items, inertia: [:scroll, :defer]) { [] }
+      props = test_resource_class.new({scroll_meta: valid_page_meta}).to_inertia
+      expect(props["items"]).to be_a(InertiaRails::ScrollProp).and be_deferred
     end
 
     it "supports scroll in symbol format" do

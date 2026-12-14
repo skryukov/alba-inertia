@@ -97,6 +97,19 @@ end
 By default, partial reloads skip both the stream lookup and the value for omitted props.
 A stream source that returns `nil` leaves the prop at its usual value and emits no live listener. Set the value and the stream source according to the user's access. Broadcast to the same stream with `InertiaRails.broadcast`.
 
+#### Combining options
+
+Choose one prop type per field. Unknown keys and conflicting types such as
+`inertia: [:optional, :defer]` raise `ArgumentError` when the resource class loads.
+Put modifiers inside the prop's options. Scroll also accepts `defer` and `group`
+alongside its metadata source.
+
+```ruby
+attribute(:summary, inertia: { optional: { once: true } }) { |post| post.summary }
+has_many :comments, inertia: { defer: { group: "reviews", merge: true } }
+has_many :posts, inertia: { scroll: :pagination, defer: true, group: "feed" }
+```
+
 #### Separate `inertia_prop` declaration
 
 ```ruby

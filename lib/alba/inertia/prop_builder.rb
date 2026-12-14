@@ -3,7 +3,48 @@
 module Alba
   module Inertia
     class PropBuilder
-      ONCE_KEYS = %i[once key expires_in fresh]
+      ONCE_KEYS = %i[once key expires_in fresh].freeze
+      SCROLL_KEYS = %i[defer group wrapper page_name previous_page next_page current_page].freeze
+      OPTIONS = {
+        optional: [:cache, *ONCE_KEYS],
+        once: ONCE_KEYS,
+        defer: [:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS],
+        merge: [:match_on, :append, :prepend, *ONCE_KEYS],
+        always: [],
+        scroll: [:scroll, *SCROLL_KEYS],
+        cache: nil # Rails cache stores accept their own keywords.
+      }.freeze
+
+      # Called at declaration time, before the resource stores any metadata.
+      def self.validate!(options)
+        return validate_live_prop(options) if options.key?(:live)
+
+        allowed = OPTIONS.keys
+        allowed |= SCROLL_KEYS if options[:scroll]
+        options.assert_valid_keys(*allowed)
+        types = OPTIONS.keys.select { |type| options[type] }
+        types.delete(:defer) if options[:scroll] # Scroll handles its own defer modifier.
+        if types.size > 1
+          raise ArgumentError, "Incompatible Inertia prop types: #{types.map(&:inspect).join(", ")}"
+        end
+
+        type = types.first
+        return unless type
+        settings = options[type]
+        return validate_scroll(options) if type == :scroll
+        return validate_cache(settings) if type == :cache
+        return if settings == true
+        raise ArgumentError, "#{type}: expected true or an options hash" unless settings.is_a?(Hash)
+
+        settings.assert_valid_keys(*OPTIONS.fetch(type))
+        validate_cache(settings[:cache]) if settings[:cache]
+        %i[once merge deep_merge].each do |flag|
+          raise ArgumentError, "#{type}: #{flag} must be a boolean" if settings[flag] && settings[flag] != true
+        end
+        if settings[:merge] && settings[:deep_merge]
+          raise ArgumentError, "defer: cannot enable both merge and deep_merge"
+        end
+      end
 
       class << self
         def build(evaluation_block, options, object = nil, lazy: Alba::Inertia.config.lazy_by_default)
@@ -29,6 +70,35 @@ module Alba
         end
 
         private
+
+        def validate_cache(settings)
+          return unless settings.is_a?(Hash)
+          types = settings.keys & [*OPTIONS.keys, :live]
+          raise ArgumentError, "Unsupported prop types inside cache: #{types.inspect}" unless types.empty?
+        end
+
+        def validate_live_prop(options)
+          raise ArgumentError, "live: requires inertia_rails 3.24 or newer" unless ::InertiaRails.respond_to?(:live)
+          extra = options.keys - [:live, :throttle]
+          raise ArgumentError, "live: cannot be combined with #{extra.map(&:inspect).join(", ")}" unless extra.empty?
+          source = options[:live]
+          raise ArgumentError, "live: requires a symbol or callable" unless source.is_a?(Symbol) || source.respond_to?(:call)
+        end
+
+        def validate_scroll(options)
+          settings = options.slice(*SCROLL_KEYS)
+          if options[:scroll].is_a?(Hash)
+            options[:scroll].assert_valid_keys(*OPTIONS[:scroll])
+            settings.merge!(options[:scroll]) do |key, outer, inner|
+              raise ArgumentError, "Conflicting scroll option: #{key.inspect}" unless outer == inner
+              inner
+            end
+          elsif options[:scroll] != true && !options[:scroll].is_a?(Symbol) && !options[:scroll].is_a?(Proc)
+            raise ArgumentError, "scroll: expected a symbol, proc, hash or true"
+          end
+          raise ArgumentError, "scroll: defer must be a boolean" if settings[:defer] && settings[:defer] != true
+          raise ArgumentError, "scroll: group requires defer" if settings[:group] && !settings[:defer]
+        end
 
         def wrap_live(read, options, object, lazy)
           source = options.fetch(:live)
@@ -59,7 +129,7 @@ module Alba
 
         def wrap_optional(value_block, opts, _object)
           if opts.is_a?(Hash)
-            options = opts.slice(:cache, *ONCE_KEYS)
+            options = opts.slice(*OPTIONS[:optional])
             options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
             ::InertiaRails.optional(**options, &value_block)
           else
@@ -78,7 +148,7 @@ module Alba
 
         def wrap_defer(value_block, opts, _object)
           if opts.is_a?(Hash)
-            options = opts.slice(:group, :deep_merge, :merge, :match_on, :cache, *ONCE_KEYS)
+            options = opts.slice(*OPTIONS[:defer])
             options[:cache] = options[:cache].dup if options[:cache].is_a?(Hash)
 
             ::InertiaRails.defer(**options, &value_block)
@@ -89,7 +159,8 @@ module Alba
 
         def wrap_merge(value_block, opts, _object)
           if opts.is_a?(Hash)
-            options = opts.slice(:match_on, *ONCE_KEYS)
+            options = opts.slice(*OPTIONS[:merge])
+            options[:match_on] = options[:match_on].dup if options[:match_on].is_a?(Array)
             ::InertiaRails.merge(**options, &value_block)
           else
             ::InertiaRails.merge(&value_block)
@@ -97,7 +168,7 @@ module Alba
         end
 
         def wrap_scroll(value_block, opts, object, all_options = {})
-          extra = all_options.slice(:defer, :group)
+          extra = all_options.slice(*SCROLL_KEYS)
 
           case opts
           when Symbol
@@ -109,7 +180,7 @@ module Alba
             metadata = opts.call(object)
             ::InertiaRails.scroll(metadata: metadata, **extra, &value_block)
           when Hash
-            options = build_scroll_options(opts, object)
+            options = extra.merge(build_scroll_options(opts, object))
             ::InertiaRails.scroll(**options, &value_block)
           when TrueClass
             # scroll: true => auto-detect metadata
@@ -130,7 +201,7 @@ module Alba
             opts[:scroll]
           end
 
-          {metadata: metadata}.merge(opts.slice(:defer, :group, :wrapper, :page_name, :previous_page, :next_page, :current_page))
+          {metadata: metadata}.merge(opts.slice(*SCROLL_KEYS))
         end
 
         def extract_from_object(object, key)

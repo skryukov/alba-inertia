@@ -16,11 +16,14 @@ and this project adheres to [Semantic Versioning].
 - `to_inertia` serializes each item in a collection and preserves its Inertia prop options.
   If a resource summarizes the collection itself, pass it in a hash (for example,
   `SummaryResource.new({cards: cards})`) and read the collection from that field.
+- Unknown or conflicting Inertia prop options now raise `ArgumentError` when the resource
+  is defined. Choose one prop type and nest its modifiers. (#13)
 
 ### Fixed
 
 - `to_inertia` now builds declared props when the resource object is `nil`.
   Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
+- Forward flat scroll wrappers and merge paths (`append` and `prepend`) to Inertia Rails.
 
 ## [0.1.4] - 2026-04-21
 
