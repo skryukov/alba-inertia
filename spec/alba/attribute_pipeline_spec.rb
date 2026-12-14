@@ -79,6 +79,36 @@ RSpec.describe "Alba field selection in Inertia props" do
     expect(resolve_props(resource.to_inertia, component: true, only: ["broken"]).first).to eq(broken: nil)
   end
 
+  it "bypasses the cache when a condition fails under nullify" do
+    allow(InertiaRails).to receive(:cache_store).and_return(ActiveSupport::Cache::MemoryStore.new)
+    page.on_error :nullify
+    visible = proc { |row| row.fetch(:visible) }
+    page.attribute(:title, if: visible, inertia: {cache: "title"}) { "previous" }
+    page.attribute(:notes, if: visible, inertia: {optional: {cache: "notes"}}) { "previous" }
+    visit = {component: true, only: %w[title notes]}
+    resolve_props(page.new({visible: true}).to_inertia, **visit)
+
+    expect(resolve_props(page.new({}).to_inertia).first).to eq(title: nil)
+    expect(resolve_props(page.new({}).to_inertia, **visit).first).to eq(title: nil, notes: nil)
+  end
+
+  it "does not reuse a previous once prop when a condition is nullified" do
+    page.on_error :nullify
+    failed = proc { raise "failed" }
+    page.attribute(:title, if: failed, inertia: :once) { "unused" }
+    page.attribute(:notes, if: failed, inertia: {defer: {once: true, group: "extra"}}) { [] }
+
+    props, metadata = resolve_props(page.new({}).to_inertia, except_once: %w[title notes])
+    expect(props).to eq(title: nil)
+    expect(metadata).to eq(deferredProps: {"extra" => ["notes"]})
+  end
+
+  it "skips stream lookup for a nullified condition", skip: !InertiaRails.respond_to?(:live) do
+    page.on_error :nullify
+    page.attribute(:data, if: proc { raise "failed" }, inertia: {live: ->(_) { raise "unexpected lookup" }}) { 1 }
+    expect(resolve_props(page.new({}).to_inertia)).to eq([{data: nil}, {}])
+  end
+
   it "reports a value-dependent select before reading lazy props" do
     page.define_method(:select) { |_key, value| !value.nil? }
     page.attribute(:slow, inertia: :optional) { raise "unexpected read" }

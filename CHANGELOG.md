@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning].
 
 ### Fixed
 
+- When `on_error :nullify` handles a failed `if:` condition, the prop now bypasses
+  cached and once values and skips live subscriptions.
 - Forward `rescue` on deferred props, `append` and `prepend` on merge and deferred props,
   and the top-level `wrapper` option on scroll props.
 - `to_inertia` omits fields rejected by `if:` or `within:` from props and metadata,

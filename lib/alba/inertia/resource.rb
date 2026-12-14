@@ -153,15 +153,21 @@ module Alba
         props = {}
         fields.each do |name, body, key|
           key ||= transform_key(name)
+          options = metadata[name]
           if body.is_a?(Alba::ConditionalAttribute)
             raise ArgumentError, "Use a record-only if: for #{name}" if inertia_condition_requires_value?(body)
             condition = body
             body = inertia_condition_body(item, condition)
             next if body.equal?(Alba::REMOVE_KEY)
+            if body.nil? && options
+              # Keep the loading policy but never subscribe or reuse an earlier value.
+              options = options.except(:live, :throttle, :cache, :once).transform_values do |value|
+                value.is_a?(Hash) ? value.except(:cache, :once) : value
+              end
+            end
           end
           next if body.is_a?(Alba::Association) && !check_within(body.name.to_sym)
 
-          options = metadata[name]
           if !lazy && !options
             value = inertia_value(item, key, body, condition)
             props[key] = value unless value.equal?(Alba::REMOVE_KEY)
