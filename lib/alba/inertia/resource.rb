@@ -121,9 +121,12 @@ module Alba
         def auto_typelize_from_inertia(name, inertia_opts)
           return unless respond_to?(:typelize)
 
-          should_be_optional = inertia_opts[:optional].present? || inertia_opts[:defer].present?
+          scroll = inertia_opts[:scroll]
+          deferred = inertia_opts[:defer]
+          deferred = scroll.fetch(:defer, deferred) if scroll.is_a?(Hash)
+          return unless inertia_opts[:optional] || deferred
 
-          typelize(name.to_sym => [optional: true]) if should_be_optional
+          typelize(name.to_sym => [optional: true])
         end
       end
 

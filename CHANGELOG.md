@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning].
   and honors `on_nil` and `on_error :nullify` during lazy evaluation. (#12)
 - Attributes and association aliases declared with string names now keep
   their Inertia options.
+- Typelizer now marks deferred scroll props with nested options and props declared
+  with `optional: {}` or `defer: {}` as optional.
 - `to_inertia` now builds declared props when the resource object is `nil`.
   Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
 

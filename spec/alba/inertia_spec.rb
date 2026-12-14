@@ -30,6 +30,29 @@ RSpec.describe Alba::Inertia::Resource do
       expect(resource.to_inertia["name"]).to be_a(InertiaRails::OptionalProp)
     end
 
+    it "marks nested deferred scroll and empty option hashes as optional in Typelizer" do
+      expect(test_resource_class).to receive(:typelize).with(posts: [optional: true])
+      expect(test_resource_class).to receive(:typelize).with(stats: [optional: true])
+      expect(test_resource_class).to receive(:typelize).with(notes: [optional: true])
+
+      test_resource_class.inertia_prop :posts, scroll: {scroll: :meta, defer: true}
+      test_resource_class.inertia_prop :stats, defer: {}
+      test_resource_class.inertia_prop :notes, optional: {}
+    end
+
+    it "lets nested scroll options override the top-level defer flag" do
+      expect(test_resource_class).to receive(:typelize).once.with(feed: [optional: true])
+      test_resource_class.inertia_prop :feed, scroll: {scroll: :meta}, defer: true
+      test_resource_class.inertia_prop :posts, scroll: {scroll: :meta, defer: false}, defer: true
+      test_resource_class.inertia_prop :notes, scroll: {scroll: :meta, defer: nil}, defer: true
+    end
+
+    it "keeps regular scroll and disabled options required in Typelizer" do
+      expect(test_resource_class).not_to receive(:typelize)
+      test_resource_class.inertia_prop :posts, scroll: :meta
+      test_resource_class.inertia_prop :title, defer: false, optional: false
+    end
+
     it "stores metadata with hash options" do
       test_resource_class.inertia_prop :data, defer: {merge: true}
 
