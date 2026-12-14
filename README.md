@@ -147,6 +147,29 @@ PasswordResetPage.new(nil).to_inertia
 # => { "title" => <Proc> }
 ```
 
+##### Field selection
+
+Use Alba's `if:` to omit a prop and its Inertia metadata. A condition that
+only needs the record runs once per row. The value stays lazy by default.
+
+```ruby
+attribute :notes, if: proc { |post| post.published? }, inertia: :optional do |post|
+  post.notes
+end
+```
+
+Inertia needs the keys before it can choose which values to load.
+Use a symbol or a condition that takes just the record. A two-argument
+condition such as `proc { |post, value| post.published? }` raises
+`ArgumentError` even if it ignores the second argument. Remove `value`
+to keep the prop lazy.
+
+`to_inertia` honors `within:`, `on_nil` and `on_error :nullify`. It rejects a
+custom `select`, `on_error :ignore` or an error handler block on the page
+resource. These hooks can omit or rename keys after reading a value.
+Use a record-based `if:` to omit a prop. Nested Alba resources can still
+use their own selection and error handling.
+
 #### `.as_json` - For standard JSON
 
 Returns normal data (Typelizer, API endpoints):

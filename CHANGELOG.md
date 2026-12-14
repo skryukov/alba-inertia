@@ -9,12 +9,19 @@ and this project adheres to [Semantic Versioning].
 
 ### Changed
 
+- `to_inertia` now raises `ArgumentError` for value-dependent `if:` conditions,
+  custom `select`, `on_error :ignore` and error handler blocks on page resources.
+  Use an `if:` condition that takes only the record to omit a prop. (#12)
 - `to_inertia` serializes each item in a collection and preserves its Inertia prop options.
   If a resource summarizes the collection itself, pass it in a hash (for example,
   `SummaryResource.new({cards: cards})`) and read the collection from that field.
 
 ### Fixed
 
+- `to_inertia` omits fields rejected by `if:` or `within:` from props and metadata,
+  and honors `on_nil` and `on_error :nullify` during lazy evaluation. (#12)
+- Attributes and association aliases declared with string names now keep
+  their Inertia options.
 - `to_inertia` now builds declared props when the resource object is `nil`.
   Props that call a missing method on `nil` raise `NoMethodError` when evaluated. ([@schodevio])
 
