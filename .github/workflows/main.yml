@@ -10,10 +10,18 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    name: Ruby ${{ matrix.ruby }}
+    name: Ruby ${{ matrix.ruby }} / Alba ${{ matrix.alba || 'latest' }}
+    env:
+      ALBA_VERSION: ${{ matrix.alba }}
     strategy:
       matrix:
         ruby: ['3.2', '3.3', '3.4']
+        alba: ['']
+        include:
+          - ruby: '3.4'
+            alba: '3.6.0'
+          - ruby: '3.4'
+            alba: '~> 3.6'
 
     steps:
       - uses: actions/checkout@v5

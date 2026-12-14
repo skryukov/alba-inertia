@@ -55,18 +55,21 @@ RSpec.describe Alba::Inertia::Resource do
         InertiaRails::PropsResolver.new(resource.to_inertia, evaluator: InertiaRails::PropEvaluator.new(self), visit: visit).resolve
       end
 
-      it "only reads the stream and value when the partial reload selects the prop" do
+      it "only reads the stream and value when both the condition and partial reload select the prop" do
         calls = []
         stream = ->(row) {
           calls << :stream
           row.fetch(:lesson)
         }
         test_resource_class.attributes :title
-        test_resource_class.attribute(:messages, inertia: {live: stream}) {
+        test_resource_class.attribute("messages", if: proc { |row| row[:visible] }, inertia: {live: stream}) {
           calls << :value
           []
         }
-        resource = test_resource_class.new({title: "Hi", lesson: "lesson-42"})
+        hidden = test_resource_class.new({title: "Hi", visible: false})
+        expect(resolve(hidden, component: true, only: ["messages"])).to eq([{}, {}])
+        expect(calls).to be_empty
+        resource = test_resource_class.new({title: "Hi", lesson: "lesson-42", visible: true})
 
         expect(resolve(resource, component: true, only: ["title"])).to eq([{title: "Hi"}, {}])
         expect(calls).to be_empty

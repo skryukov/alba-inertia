@@ -6,13 +6,13 @@ module Alba
       ONCE_KEYS = %i[once key expires_in fresh]
 
       class << self
-        def build(evaluation_block, options, object = nil, lazy: Alba::Inertia.config.lazy_by_default)
+        def build(evaluation_block, options, object = nil)
           if options[:optional]
             wrap_optional(evaluation_block, options[:optional], object)
           elsif options[:once]
             wrap_once(evaluation_block, options[:once], object)
           elsif options.key?(:live)
-            wrap_live(evaluation_block, options, object, lazy)
+            wrap_live(evaluation_block, options, object)
           elsif options[:scroll]
             wrap_scroll(evaluation_block, options[:scroll], object, options)
           elsif options[:defer]
@@ -24,13 +24,13 @@ module Alba
           elsif options[:cache]
             wrap_cache(evaluation_block, options[:cache], object)
           else
-            lazy ? evaluation_block : evaluation_block.call
+            Alba::Inertia.config.lazy_by_default ? evaluation_block : evaluation_block.call
           end
         end
 
         private
 
-        def wrap_live(read, options, object, lazy)
+        def wrap_live(read, options, object)
           source = options.fetch(:live)
           # Inertia filters the closure before evaluating it in the controller.
           resolve = lambda do
@@ -41,7 +41,7 @@ module Alba
             end
             stream.nil? ? read.call : ::InertiaRails.live(stream, throttle: options[:throttle], &read)
           end
-          lazy ? resolve : resolve.call
+          Alba::Inertia.config.lazy_by_default ? resolve : resolve.call
         end
 
         def wrap_always(value_block, _opts, _object)
