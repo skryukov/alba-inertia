@@ -141,6 +141,67 @@ RSpec.describe Alba::Inertia::Resource do
         expect(listeners).to eq(rows.map { |row| InertiaRails.live(row[:lesson], :messages).live_metadata })
       end
 
+      it "subscribes on the first visit and reads a deferred value only on demand" do
+        calls = []
+        source = ->(row) {
+          calls << :stream
+          row.fetch(:room)
+        }
+        test_resource_class.attribute(:messages, inertia: {live: source, defer: {group: "chat"}, throttle: 250}) {
+          calls << :value
+          []
+        }
+        page = test_resource_class.new({room: "room-1"})
+        listener = InertiaRails.live("room-1", throttle: 250).live_metadata
+        expect(resolve(page)).to eq([{}, {deferredProps: {"chat" => ["messages"]}, liveProps: {"messages" => listener}}])
+        expect(calls).to eq([:stream])
+
+        calls.clear
+        expect(resolve(page, component: true, only: ["title"])).to eq([{}, {}])
+        expect(calls).to be_empty
+        expect(resolve(page, component: true, only: ["messages"])).to eq([{messages: []}, {liveProps: {"messages" => listener}}])
+        expect(calls).to eq([:stream, :value])
+      end
+
+      it "keeps optional loading when the stream is nil" do
+        test_resource_class.attribute(:messages, inertia: {live: :room, optional: true}) { [] }
+        page = test_resource_class.new({room: nil})
+        expect(resolve(page)).to eq([{}, {}])
+        expect(resolve(page, component: true, only: ["messages"])).to eq([{messages: []}, {}])
+      end
+
+      it "subscribes to optional and previously loaded once props without evaluating them" do
+        test_resource_class.attribute(:notes, inertia: {live: :room, optional: true}) { raise "unexpected read" }
+        test_resource_class.attribute(:plans, inertia: {live: :room, once: {key: "all"}}) { raise "unexpected read" }
+        props, metadata = resolve(test_resource_class.new({room: "chat"}), except_once: ["all"])
+        expect(props).to be_empty
+        expect(metadata[:liveProps].keys).to contain_exactly("notes", "plans")
+        expect(metadata[:onceProps]).to eq("all" => {prop: "plans"})
+      end
+
+      it "keeps always props on unrelated partial reloads" do
+        test_resource_class.attribute(:count, inertia: {live: :room, always: true}) { 5 }
+        props, metadata = resolve(test_resource_class.new({room: "chat"}), component: true, only: ["title"])
+        expect(props).to eq(count: 5)
+        expect(metadata[:liveProps]).to have_key("count")
+      end
+
+      it "keeps the subscription on a cache hit" do
+        allow(InertiaRails).to receive(:cache_store).and_return(ActiveSupport::Cache::MemoryStore.new)
+        reads = 0
+        test_resource_class.attribute(:count, inertia: {live: :room, cache: {key: "count"}}) { reads += 1 }
+        2.times { expect(resolve(test_resource_class.new({room: "chat"})).last[:liveProps]).to have_key("count") }
+        expect(reads).to eq(1)
+      end
+
+      it "rejects misplaced live options and incompatible prop types" do
+        [{defer: {live: :room}}, {live: :room, cache: {key: "x", live: "wrong"}}, {live: :room, merge: true},
+          {live: :room, defer: {merge: true}}, {live: :room, defer: {deep_merge: true}},
+          {live: :room, optional: true, defer: true}, {live: :room, typo: true}].each do |options|
+          expect { test_resource_class.inertia_prop :messages, **options }.to raise_error(ArgumentError)
+        end
+      end
+
       it "rejects a live scroll prop instead of silently ignoring either option" do
         expect { test_resource_class.inertia_prop :messages, scroll: :pagy, live: :lesson }
           .to raise_error(ArgumentError, /live: cannot be combined/)
@@ -148,6 +209,7 @@ RSpec.describe Alba::Inertia::Resource do
 
       it "keeps the ordinary prop and emits no listener when the stream resolves to nil" do
         test_resource_class.attribute(:messages, inertia: {live: :chat_lesson}) { [] }
+        expect(test_resource_class.new({chat_lesson: nil}).to_inertia.fetch("messages").call).to eq([])
         test_resource_class.attribute(:incoming, inertia: {live: ->(row) { row[:chat_lesson] }}) { nil }
 
         props, metadata = resolve(test_resource_class.new({chat_lesson: nil}))

@@ -94,7 +94,17 @@ class CoursesIndexResource < ApplicationResource
 end
 ```
 
+Combine `live` with `defer`, `optional`, `once`, `always` or `cache` at the top level.
+Deferred and optional props subscribe on the first visit, before the value loads.
+
+```ruby
+has_many :messages, inertia: { live: :chat_room, defer: { group: "chat" }, throttle: 250 }
+```
+
 By default, partial reloads skip both the stream lookup and the value for omitted props.
+An `always` prop runs on every visit. A live reload still respects the cache key and
+expiry. Live updates cannot be combined with merge, deep merge or scroll props.
+
 A stream source that returns `nil` leaves the prop at its usual value and emits no live listener. Set the value and the stream source according to the user's access. Broadcast to the same stream with `InertiaRails.broadcast`.
 
 #### Separate `inertia_prop` declaration

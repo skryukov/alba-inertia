@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning].
 
 ### Added
 
+- Combine `live` with `defer`, `optional`, `once`, `always` or `cache`.
 - Live props with a symbol or callable stream source and optional throttle on Inertia Rails 3.24+. (#16)
 
 ### Changed
